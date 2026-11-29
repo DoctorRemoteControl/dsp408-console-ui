@@ -18,8 +18,11 @@ const liveMeterTimeoutMs = 3500;
 const cachedStatusIntervalMs = 2000;
 const minimumLevel = -60;
 const maximumLevel = 40;
-const inputIds = ["InA", "InB", "InC", "InD"];
-const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
+const hosted = document.body.dataset.consoleHost === "true" || new URLSearchParams(location.search).get("host") === "desktop";
+const hostModule = hosted ? await import("./console-host.js") : undefined;
+const host = hosted ? await hostModule.openConsoleHost() : undefined;
+const inputIds = hosted ? (host.state.connected ? host.state.inputs : []) : ["InA", "InB", "InC", "InD"];
+const outputIds = hosted ? (host.state.connected ? host.state.outputs : []) : ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
 const meterFormat = new Intl.NumberFormat(locale, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -196,7 +199,7 @@ function bindSoundcheck() {
 }
 
 function writableStatus() {
-  return (!liveConsole || liveWrites) && statusValid && deviceFirmware === capabilities?.firmware;
+  return !host?.state.readOnly && (!liveConsole || liveWrites) && statusValid && deviceFirmware === capabilities?.firmware;
 }
 
 function invalidateStatus() {
@@ -345,6 +348,7 @@ async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    if (host) return await hostModule.hostRequest(host, url, options, controller.signal);
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
     let data;
     try {
@@ -366,7 +370,7 @@ async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
     if (controller.signal.aborted) {
       throw new Error(t("The router took too long to respond"));
     }
-    if (error instanceof TypeError) {
+    if (!host && error instanceof TypeError) {
       throw new Error(t("Could not reach the router"));
     }
     throw error;
@@ -436,7 +440,7 @@ function clearPreviewMeters(message) {
 }
 
 function canMonitorMeters() {
-  return !pageIsAway && !document.hidden && !writing && !settingsTask;
+  return (!host || host.state.connected) && !pageIsAway && !document.hidden && !writing && !settingsTask;
 }
 
 function canReadLiveMeters() {
@@ -553,6 +557,7 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
     showMeterReading(channels, liveConsole ? new Date(recordedAt) : new Date(), !saved);
     setLiveMeterStatus("online", "");
   }
+  if (host) cachedSettingsVersion = data.settings_version;
   currentChannels = channels;
   deviceFirmware = data.firmware;
   firmware.textContent = deviceFirmware;
@@ -859,7 +864,7 @@ function writeChange(card, operation, value) {
   if (activeView !== "overview" || writing || settingsTask || !writableStatus() || (liveConsole && readInFlight)) {
     return;
   }
-  const settingsVersion = liveMetering ? cachedSettingsVersion : undefined;
+  const settingsVersion = liveMetering || host ? cachedSettingsVersion : undefined;
   overviewWrite = applyOverviewChange(card, operation, value, settingsVersion).finally(() => {
     overviewWrite = undefined;
   });
@@ -1048,14 +1053,24 @@ window.addEventListener("pageshow", () => {
   pageIsAway = false;
   scheduleRead(0);
 });
-if (liveConsole) {
+if (host && !host.state.connected) {
+  firmware.textContent = "—";
+  setConnection("idle", t("Disconnected"));
+} else if (liveConsole) {
   document.title = "DSP408 · Live";
   liveStatusReady = startLiveOverview();
 } else {
   scheduleRead(0);
 }
 
-syncSettings = mountSettings({
+if (!host || host.state.connected) syncSettings = mountSettings({
+  host: host?.state,
+  canRead(op, channel) {
+    if (!host) return true;
+    const scope = host.state.readChannels?.[op];
+    return host.state.reads.includes(op) && (!channel || !scope || scope.includes(channel));
+  },
+  canWriteOp(op) { return !host || (!host.state.readOnly && host.state.writes?.includes(op)); },
   inputIds, outputIds, liveConsole, liveWrites, previewMode, cachedSettings: liveMetering,
   operationUrl, request, queueTask, getCapabilities, refreshStatus,
   writableStatus, postSetting, invalidateStatus, handleWriteError, showReadError,
@@ -1089,3 +1104,10 @@ syncSettings = mountSettings({
     }
   },
 });
+
+if (host?.state.connected) {
+  document.querySelector("#host-connection").addEventListener("disconnecting", event => {
+    if (writing || overviewWrite || settingsTask ||
+        (syncSettings.hasDrafts?.() && !window.confirm(t("Discard unapplied changes?")))) event.preventDefault();
+  });
+}

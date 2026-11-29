@@ -6,6 +6,12 @@ export function mountSettings(device) {
     operationUrl, refreshStatus, getCapabilities, showReadError, writableStatus } = device;
   const navigation = document.querySelector(".view-nav");
   const views = Array.from(navigation.querySelectorAll("button[data-view]"));
+  if (device.host) {
+    document.querySelector("#nav-routing").hidden = !device.canRead("matrix-json");
+    document.querySelector("#nav-crossover").hidden = !device.canRead("crossovers-json");
+    document.querySelector(".diagnostic-links").hidden = true;
+    document.querySelector("#open-presets").disabled = !device.canRead("active-preset-slot") && !device.canRead("presets-json");
+  }
   const channelSelect = document.querySelector("#channel-select");
   const channelControls = document.querySelector("#channel-controls");
   const routingControls = document.querySelector("#routing-controls");

@@ -115,7 +115,7 @@ function createBank(panel) {
 export async function populateCrossovers(panel, device, settings, forms, token, { channel, selection, invalidateRead }) {
   const ids = selection ? device.outputIds : [channel];
   const crossoverRow = (data, id) => {
-    const group = data.firmware === "DSP408 V0104" && device.inputIds?.includes(id) ? data.inputs : data.outputs;
+    const group = (device.host || data.firmware === "DSP408 V0104") && device.inputIds?.includes(id) ? data.inputs : data.outputs;
     return Array.isArray(group) ? group.find((item) => item?.channel === id) : undefined;
   };
   const read = async () => {
@@ -134,7 +134,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         }
       }
     }
-    if (!device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
+    if ((!device.host || device.canRead("links-json")) && !device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
       try {
         const links = await settings.readStructured("links-json");
         if (links.firmware === data.firmware) {

@@ -168,7 +168,7 @@ export function createRoutingView(device, settings, forms, routingControls) {
       };
       record.update = renderForm({
         values: record.values, readBack, fromCache: cachedSettings,
-        getSettingsVersion: cachedSettings ? () => record.settingsVersion : undefined,
+        getSettingsVersion: (cachedSettings || device.host) ? () => record.settingsVersion : undefined,
       });
     };
     const panels = outputIds.map((channel, index) => {
