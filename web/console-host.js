@@ -27,6 +27,8 @@ export async function openConsoleHost() {
         (state.connected && (!Array.isArray(state.inputs) || !Array.isArray(state.outputs) || !Array.isArray(state.reads)))) {
       throw new Error(t("The device returned incomplete connection information."));
     }
+    const switchDevice = state.connected && state.transports.includes("registered");
+    const leaving = () => panel.dispatchEvent(new Event("disconnecting", { cancelable: true }));
     const form = element("form", "host-fields");
     const transport = element("select");
     const address = element("input"), port = element("input"), target = element("select");
@@ -38,14 +40,14 @@ export async function openConsoleHost() {
     port.required = true;
     port.value = state.target?.port ?? 9761;
     for (const id of state.transports) {
-      if (Object.hasOwn(transports, id)) transport.append(option(id, t(transports[id])));
+      if ((!switchDevice || id === "registered") && Object.hasOwn(transports, id)) transport.append(option(id, t(transports[id])));
     }
     if (state.transports.includes(state.target?.transport)) transport.value = state.target.transport;
     const addressField = field(t("DSP address"), address);
     const portField = field(t("Port"), port);
     const targetField = field(t("Device"), target);
     const refresh = button(t("Refresh devices"));
-    const connect = button(t("Connect"), "submit");
+    const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit");
     connect.id = "host-connect";
     form.append(field(t("Connection type"), transport), addressField, portField, targetField, refresh, connect);
     const actions = element("div", "settings-actions");
@@ -54,18 +56,18 @@ export async function openConsoleHost() {
     actions.append(disconnect);
     if (typeof adapter.manage === "function") {
       const manage = button(t("Manage devices"));
-      manage.addEventListener("click", () => run(async () => { await adapter.manage(); location.reload(); }));
+      manage.addEventListener("click", () => run(async () => { if (leaving()) await adapter.manage(); }));
       actions.append(manage);
     }
     if (typeof adapter.quit === "function") {
       const quit = button(t("Quit application"));
-      quit.addEventListener("click", () => run(async () => { await adapter.quit(); form.hidden = true; actions.hidden = true; }));
+      quit.addEventListener("click", () => run(async () => { if (!leaving()) return; await adapter.quit(); form.hidden = true; actions.hidden = true; }));
       actions.append(quit);
     }
     panel.append(form, actions);
     panel.open = !state.connected;
     title.textContent = state.connected && state.label ? t("Device connection · {0}", state.label) : t("Device connection");
-    form.hidden = state.connected;
+    form.hidden = state.connected && !switchDevice;
     disconnect.hidden = !state.connected || state.readOnly && !state.transports.length;
     let busy = false;
     async function run(work) {
@@ -105,14 +107,14 @@ export async function openConsoleHost() {
       const kind = transport.value;
       const selected = kind === "tcp" ? { transport: kind, address: address.value.trim(), port: Number(port.value) }
         : { transport: kind, id: target.value };
-      void run(async () => { await adapter.connect(selected); location.reload(); });
+      void run(async () => { if (!leaving()) return; await adapter.connect(selected); location.reload(); });
     });
     disconnect.addEventListener("click", () => run(async () => {
-      if (!panel.dispatchEvent(new Event("disconnecting", { cancelable: true }))) return;
+      if (!leaving()) return;
       await adapter.disconnect();
       location.reload();
     }));
-    if (!state.connected) await listTargets();
+    if (!form.hidden) await listTargets();
     main.hidden = !state.connected;
     return { adapter, state };
   } catch (error) {

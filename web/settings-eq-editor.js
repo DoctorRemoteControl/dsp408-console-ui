@@ -262,7 +262,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         (index < 3 && value !== "" && Number(value) === Number(original[index])))) {
       drafts.delete(selected);
     } else {
-      drafts.set(selected, { values, valid: controls.every(({ field }) => field.validity.valid) });
+      drafts.set(selected, { values, version: drafts.get(selected)?.version ?? settingsVersion, valid: controls.every(({ field }) => field.validity.valid) });
     }
     feedback(result, "", "");
     render();
@@ -328,9 +328,9 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
           feedback(result, "error", t("Read the current channel status in Overview first"));
           return;
         }
-        let writeError;
+        let writeError, response;
         try {
-          await device.postSetting("peq", channel, [String(index + 1), ...draft.values], settingsVersion);
+          response = await device.postSetting("peq", channel, [String(index + 1), ...draft.values], device.host ? draft.version : settingsVersion);
         } catch (error) {
           writeError = error;
           device.handleWriteError(error);
@@ -339,7 +339,8 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         try {
           loadBands(await readBands());
           if (writeError?.httpStatus !== 409) drafts.delete(index);
-          feedback(result, writeError ? "error" : "success", writeError ? message : t("Change confirmed"));
+          else if (device.host && drafts.has(index)) drafts.get(index).version = settingsVersion;
+          feedback(result, writeError ? "error" : response?.acknowledgedOnly ? "" : "success", writeError ? message : response?.acknowledgedOnly ? t("Command accepted · Readback pending") : t("Change confirmed"));
         } catch (error) {
           needsRead = true;
           if (!writeError) drafts.delete(index);

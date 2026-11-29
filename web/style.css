@@ -2426,6 +2426,9 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 .mini-settings-table :is(td, th) { text-align: start; padding: .45rem .55rem; border-bottom: 1px solid #334539; }
 .mini-settings-table th:first-child { white-space: nowrap; }
 
+.mini-input-flags { display: flex; gap: 1rem; font-size: .85rem; }
+.mini-input-flags output[data-active="true"] { font-weight: bold; color: var(--accent, currentColor); }
+.mini-input-flags span:last-child output[data-active="true"] { color: #cd503b; }
 .host-connection {
   margin-block: .7rem;
   padding: .65rem .85rem;

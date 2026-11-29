@@ -41,7 +41,7 @@ function matrixTable(inputIds, outputIds, channels, onSelect) {
         const { cell, state, gain } = cells[out][index];
         const enabled = inputs.includes(input);
         state.textContent = enabled ? t("On") : t("Off");
-        gain.textContent = displayDecimal(values[index]);
+        gain.textContent = values[index] == null ? "—" : displayDecimal(values[index]);
         cell.dataset.enabled = String(enabled);
         cell.setAttribute("aria-label",
           t("{0} to {1}, {2}, {3} dB", channelLabel(channels, input), channelLabel(channels, outputIds[out]), state.textContent, gain.textContent));
@@ -84,11 +84,11 @@ export function createRoutingView(device, settings, forms, routingControls) {
       throw new Error(t("Incomplete routing matrix response for {0}", channel));
     }
     const values = row.inputs.map((point, index) => {
-      if (point?.channel !== inputIds[index] || !Number.isFinite(point.gain_db) ||
+      if (point?.channel !== inputIds[index] || (!Number.isFinite(point.gain_db) && !(device.host && point.gain_db === null)) ||
           typeof point.enabled !== "boolean") {
         throw new Error(t("Invalid routing matrix crosspoint for {0}", channel));
       }
-      return point.gain_db.toFixed(1);
+      return point.gain_db === null ? null : point.gain_db.toFixed(1);
     });
     const inputs = row.inputs.filter((point) => point.enabled).map((point) => point.channel);
     return { inputs, values };
@@ -185,7 +185,7 @@ export function createRoutingView(device, settings, forms, routingControls) {
         panel.append(gain);
         bind((rows) => [rows[index].values[inputIndex]], (state) => valueFields(gain, {
           op: "matrix-gain", channel, token, specs: [matrixGainField(input)], prefix: [input],
-          ...state,
+          ...state, values: state.values.map(value => value ?? "—"),
         }));
         return gain;
       });

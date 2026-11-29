@@ -1,4 +1,13 @@
 export const consoleMessages = {
+  "Invalid saved link plan": "Ungültiger gespeicherter Kanalgruppenplan",
+  "Save FIR file for {0}": "FIR-Datei für {0} speichern",
+  "File saved": "Datei gespeichert",
+  "File export failed": "Dateiexport fehlgeschlagen",
+  "Refresh settings": "Einstellungen aktualisieren",
+  "Save current settings to {0} as {1}?": "Aktuelle Einstellungen in {0} als {1} speichern?",
+  "Input clip": "Eingangsclip",
+  "Select device": "Gerät auswählen",
+  "Command accepted · Readback pending": "Befehl angenommen · Rückmeldung vom DSP steht aus",
   "Device connection": "Geräteverbindung",
   "Device connection · {0}": "Geräteverbindung · {0}",
   "Connection type": "Verbindungsart",

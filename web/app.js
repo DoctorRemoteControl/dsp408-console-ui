@@ -18,7 +18,7 @@ const liveMeterTimeoutMs = 3500;
 const cachedStatusIntervalMs = 2000;
 const minimumLevel = -60;
 const maximumLevel = 40;
-const hosted = document.body.dataset.consoleHost === "true" || new URLSearchParams(location.search).get("host") === "desktop";
+const hosted = document.body.dataset.consoleHost === "true" || (!document.body.hasAttribute("data-live-console") && !document.body.hasAttribute("data-preview") && new URLSearchParams(location.search).get("host") === "desktop");
 const hostModule = hosted ? await import("./console-host.js") : undefined;
 const host = hosted ? await hostModule.openConsoleHost() : undefined;
 const inputIds = hosted ? (host.state.connected ? host.state.inputs : []) : ["InA", "InB", "InC", "InD"];
@@ -130,6 +130,7 @@ function createChannel(id, container) {
   card.mute.setAttribute("aria-label", t("Mute {0}", id));
 
   card.slider.addEventListener("input", () => {
+    if (host && card.draft === undefined) card.draftVersion = cachedSettingsVersion;
     card.draft = card.slider.valueAsNumber;
     renderControls(card);
   });
@@ -246,8 +247,8 @@ function renderControls(card) {
 
   card.mute.hidden = readOnly || !card.canMute;
   card.muteRow.hidden = card.mute.hidden && !muteKnown;
-  card.mute.disabled = !editable || !card.canMute || !muteKnown;
-  card.mute.setAttribute("aria-pressed", String(card.muted === true));
+  card.mute.disabled = !editable || !card.canMute || (!host && !muteKnown);
+  card.mute.setAttribute("aria-pressed", muteKnown ? String(card.muted) : "mixed");
   card.mute.textContent = card.muted ? t("Muted") : t("Mute");
   card.muteState.hidden = !card.mute.hidden;
   card.muteRow.dataset.muted = String(card.muted === true);
@@ -419,8 +420,22 @@ function setLiveReading(element, recordedAt) {
   element.textContent = readingFormat.format(new Date(recordedAt));
 }
 
+function updateMiniIndicators(data) {
+  const row = document.getElementById("mini-input-flags");
+  if (!row) return;
+  row.hidden = !host || !/^4x4MINI/.test(data?.firmware ?? deviceFirmware);
+  if (row.hidden) return;
+  const flags = [data?.mini_input?.signal ?? data?.input_signal, data?.mini_input?.clip ?? data?.input_clip];
+  row.querySelectorAll("output").forEach((out, index) => {
+    const value = flags[index];
+    out.value = typeof value !== "boolean" ? "—" : value ? t("On") : t("Off");
+    out.dataset.active = String(value === true);
+  });
+}
+
 function setLiveMeterStatus(state, message, manualSample = false) {
   const current = state === "online" && canMonitorMeters() && (!liveConsole || liveMetering || manualSample);
+  if (!current && host) updateMiniIndicators();
   levelLeds.setCurrent(current, manualSample ? 2000 : undefined);
   const overview = document.getElementById("view-overview");
   if (state === "online") overview.removeAttribute("data-meters-stale");
@@ -554,6 +569,7 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
   }
   levelLeds.setFirmware(data.firmware);
   if (includeMeters) {
+    if (host) updateMiniIndicators(data);
     showMeterReading(channels, liveConsole ? new Date(recordedAt) : new Date(), !saved);
     setLiveMeterStatus("online", "");
   }
@@ -697,6 +713,11 @@ async function refreshMeters(meterIsCurrent) {
     setConnection("loading", t("Updating DSP status …"));
     return;
   }
+  if (host && data.settings_version != null && cachedSettingsVersion !== data.settings_version) {
+    await refreshStatus({meterIsCurrent});
+    if (meterIsCurrent && !meterIsCurrent()) return;
+  }
+  if (host) updateMiniIndicators(data);
   showMeterReading(channels);
   setLiveMeterStatus("online", "", liveConsole && !liveMetering);
   if (liveConsole) {
@@ -864,7 +885,7 @@ function writeChange(card, operation, value) {
   if (activeView !== "overview" || writing || settingsTask || !writableStatus() || (liveConsole && readInFlight)) {
     return;
   }
-  const settingsVersion = liveMetering || host ? cachedSettingsVersion : undefined;
+  const settingsVersion = host && operation === "gain" ? card.draftVersion : (host || liveMetering) ? cachedSettingsVersion : undefined;
   overviewWrite = applyOverviewChange(card, operation, value, settingsVersion).finally(() => {
     overviewWrite = undefined;
   });
@@ -913,7 +934,7 @@ async function applyOverviewChange(card, operation, value, settingsVersion) {
     if (!liveWrites) invalidateStatus();
     if (writeError) handleWriteError(writeError);
     try {
-      if (!confirmed) await refreshStatus();
+      if (!confirmed || host) await refreshStatus();
     } catch (error) {
       showReadError(error);
       setFeedback(card, "error", writeError
@@ -923,7 +944,9 @@ async function applyOverviewChange(card, operation, value, settingsVersion) {
     }
     if (writeError) {
       setFeedback(card, "error", t("Change unconfirmed · {0}", writeError.message));
-    } else if (operation === "gain" && Number.isFinite(card.gain)) {
+    } else if (confirmed?.acknowledgedOnly) {
+      setFeedback(card, "", t("Command accepted · Readback pending"));
+    } else if (operation === "gain" && Number.isFinite(card.gain) && (!host || Math.abs(card.gain - Number(value)) < 0.051)) {
       setFeedback(card, "success", t("Gain confirmed · {0}", formatDb(card.gain)));
     } else if (operation === "mute" && card.muted === (value === "on")) {
       setFeedback(card, "success", t("Mute setting confirmed"));
@@ -968,7 +991,7 @@ async function postSetting(operation, channel, [value, ...args], settingsVersion
   const body = new URLSearchParams({ channel, value });
   args.forEach((arg, index) => body.set(`arg${index + 1}`, arg));
   if (settingsVersion) body.set("settings_version", settingsVersion);
-  const key = liveConsole && readbackKeys.get(operation);
+  const key = (liveConsole || host) && readbackKeys.get(operation);
   const crossoverReadback = operation === "crossover";
   if (key || crossoverReadback) body.set("readback", "1");
   const data = await request(operationUrl(operation), {
@@ -979,6 +1002,7 @@ async function postSetting(operation, channel, [value, ...args], settingsVersion
   if (data?.ok !== true) {
     throw new Error(t("The response did not confirm the change"));
   }
+  if (host && data.outcome === "acknowledged") return { acknowledgedOnly: true };
   if (crossoverReadback) {
     const confirmed = data.readback;
     const filtersValid = (filter) => Number.isFinite(filter?.frequency_hz) && typeof filter.mode === "string";
@@ -1108,6 +1132,6 @@ if (!host || host.state.connected) syncSettings = mountSettings({
 if (host?.state.connected) {
   document.querySelector("#host-connection").addEventListener("disconnecting", event => {
     if (writing || overviewWrite || settingsTask ||
-        (syncSettings.hasDrafts?.() && !window.confirm(t("Discard unapplied changes?")))) event.preventDefault();
+        ((Array.from(cards.values()).some(card => card.draft !== undefined) || syncSettings.hasDrafts?.()) && !window.confirm(t("Discard unapplied changes?")))) event.preventDefault();
   });
 }
