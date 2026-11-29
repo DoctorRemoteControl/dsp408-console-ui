@@ -14,12 +14,12 @@ function usbReadOnlyMessage(device) {
     return t("Read-only over this USB connection");
 }
 
-export async function populateFirMode(panel, device, settings, forms, channel, token, { onMode, canEdit } = {}) {
+export async function populateFirMode(panel, device, settings, forms, channel, token, { onMode, onReadBack, canEdit } = {}) {
   const { cachedSettings } = device;
   const { sameView, readStructured } = settings;
   const { valueFields } = forms;
   let settingsVersion;
-  const readBack = async () => {
+  const read = async () => {
     settingsVersion = undefined;
     const data = await readStructured("fir-mode-json", { channel });
     if (data.channel !== channel || !firMode.fields[0].choices.some(([mode]) => mode === data.mode)) {
@@ -33,16 +33,26 @@ export async function populateFirMode(panel, device, settings, forms, channel, t
     if (sameView(token)) onMode?.(data.mode);
     return [data.mode];
   };
-  const values = await readBack();
-  if (sameView(token)) valueFields(panel, {
-    op: firMode.op, channel, token, specs: firMode.fields, values, readBack, fromCache: cachedSettings,
+  const values = await read();
+  if (!sameView(token)) return;
+  const update = valueFields(panel, {
+    op: firMode.op, channel, token, specs: firMode.fields, values, fromCache: cachedSettings,
     requireDraft: true, canEdit,
     readOnlyMessage: usbReadOnlyMessage(device),
     getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined,
+    async readBack() {
+      const current = await read();
+      await onReadBack?.();
+      return current;
+    },
   });
+  return async () => {
+    const current = await read();
+    if (sameView(token)) update(current);
+  };
 }
 
-export async function populateFirGenerator(panel, device, settings, forms, channel, token) {
+export async function populateFirGenerator(panel, device, settings, forms, channel, token, { onFilter } = {}) {
   const { cachedSettings } = device;
   const { sameView, readStructured, settingSupported } = settings;
   const { valueFields } = forms;
@@ -69,6 +79,7 @@ export async function populateFirGenerator(panel, device, settings, forms, chann
       throw new Error(t("The DSP settings snapshot is unavailable"));
     version = data.settings_version;
     const external = row.type === "external";
+    if (sameView(token)) onFilter?.(row);
     info.hidden = !external;
     info.textContent = external ? t("External FIR · {0} taps · {1}", row.taps, row.filename || "—") : "";
     if (external && settingSupported("fir-generator", channel))
@@ -81,5 +92,11 @@ export async function populateFirGenerator(panel, device, settings, forms, chann
   panel.append(info);
   valueFields(panel, { op: "fir-generator", channel, token, specs, values, readBack: read,
     fromCache: cachedSettings, getSettingsVersion: (cachedSettings || device.host) ? () => version : undefined,
-    requireDraft: true, action: t("Apply FIR generator"), readOnlyMessage: usbReadOnlyMessage(device) });
+    requireDraft: true, action: t("Apply FIR generator"), readOnlyMessage: usbReadOnlyMessage(device),
+    onDraftChange: onFilter && ((active, [type, , hp, lp]) => {
+      if (active && specs[0].choices.some(([choice]) => choice === type)) {
+        onFilter({ type, hp_hz: hp === "" ? undefined : Number(hp), lp_hz: lp === "" ? undefined : Number(lp) }, true);
+      } else onFilter(undefined, true);
+    }),
+  });
 }

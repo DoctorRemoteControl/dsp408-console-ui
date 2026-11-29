@@ -233,8 +233,10 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
     const channels = [...inputs, ...outputs].map(id => ({id, name:id, gain_db:0, phase:'normal', delay_ms:0,
       muted:false, level_db:-19, clip:false, limiter_active:false}));
     const modes = {Out1:'iir', Out2:'fir'};
-    const version = '15';
+    let revision = 15, highPass = 100;
     const link = channel => ({channel, state:'independent', owner:null, members:[]});
+    const crossover = channel => ({channel, hp:{frequency_hz:channel==='Out1'?highPass:100, mode:'lr24'},
+      lp:{frequency_hz:3000, mode:'lr24', writable:false}});
     window.writes = [];
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
@@ -242,18 +244,20 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
       listTargets:() => [{id:'test',label:'USB'}],
       request:(op, {method,body,query}) => {
         if (method==='POST') {
-          if (op!=='fir-mode'||body.channel!=='Out1') throw Error('Unexpected write');
+          if (body.channel!=='Out1'||body.settings_version!==String(revision)) throw Error('Outdated write');
           window.writes.push(body);
-          modes[body.channel] = body.value;
-          return {ok:true,outcome:'verified'};
+          if (op==='fir-mode') modes[body.channel] = body.value;
+          else if (op==='crossover' && body.value==='hp') highPass = Number(body.arg1);
+          else throw Error('Unexpected write');
+          revision++;
+          return {ok:true,outcome:'verified', ...(op==='crossover' ? {readback:crossover(body.channel)} : {})};
         }
-        const snapshot = {firmware, settings_version:version};
+        const snapshot = {firmware, settings_version:String(revision)};
         if (op==='status'||op==='meters') return {...snapshot, channels};
         if (op==='capabilities') return {firmware, write_channels:{'--set-gain':[], '--set-mute':[],
           '--set-crossover':['Out1'], '--set-fir-mode':['Out1'], '--set-fir-generator':[]}};
         if (op==='links-json') return {...snapshot, inputs:inputs.map(link), outputs:outputs.map(link)};
-        if (op==='crossovers-json') return {...snapshot, outputs:outputs.map(channel => ({channel,
-          hp:{frequency_hz:100, mode:'lr24'}, lp:{frequency_hz:3000, mode:'lr24'}}))};
+        if (op==='crossovers-json') return {...snapshot, outputs:outputs.map(crossover)};
         if (op==='fir-mode-json') return {...snapshot, channel:query.channel, mode:modes[query.channel]};
         if (op==='fir-json') return {...snapshot, outputs:outputs.map(channel => ({channel, type:'lowpass',
           window:'hamming', hp_hz:100, lp_hz:3000, taps:512}))};
@@ -276,18 +280,46 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   const mode = output.getByLabel("FIR/IIR-Modus", { exact: true });
   await mode.waitFor();
   assert.equal(await mode.inputValue(), "iir");
-  await output.getByRole("spinbutton", { name: "Frequenz (Hz)" }).first().waitFor();
-  await mode.selectOption("fir");
+  const frequency = output.getByRole("spinbutton", { name: "Frequenz (Hz)" });
+  await frequency.waitFor();
+  assert.equal(await frequency.count(), 1);
+  const plot = output.getByRole("img", { name: /IIR-Frequenzgang/ });
+  await plot.waitFor();
+  const confirmedCurve = await plot.evaluate(canvas => canvas.toDataURL());
+  const handle = output.getByRole("button", { name: /Hochpass-Grenzfrequenz/ });
+  await handle.press("ArrowRight");
+  assert.equal(Number(await frequency.inputValue()), 101);
+  await handle.scrollIntoViewIfNeeded();
+  const point = await handle.boundingBox();
+  const center = { x:point.x + point.width / 2, y:point.y + point.height / 2 };
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 24, center.y, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Number(await frequency.inputValue()) > 101);
+  assert.equal(await output.getByRole("button", { name: /Tiefpass-Grenzfrequenz/ }).count(), 0);
+  await frequency.fill("220");
+  assert.notEqual(await plot.evaluate(canvas => canvas.toDataURL()), confirmedCurve);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
-  await output.locator('form[data-op="fir-mode"]').getByRole("button", { name: "Übernehmen" }).click();
+  await output.getByRole("button", { name: "Hochpass übernehmen" }).click();
   await output.getByText("Änderung bestätigt", { exact: true }).waitFor();
+  assert.equal(await frequency.inputValue(), "220");
+  await handle.waitFor();
+  await mode.selectOption("fir");
+  assert.equal(await page.evaluate(() => window.writes.length), 1);
+  const modeForm = output.locator('form[data-op="fir-mode"]');
+  await modeForm.getByRole("button", { name: "Übernehmen" }).click();
+  await modeForm.getByText("Änderung bestätigt", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.writes), [
-    { channel:"Out1", value:"fir", settings_version:"15" },
+    { channel:"Out1", value:"hp", arg1:"220", arg2:"lr24", settings_version:"15", readback:"1" },
+    { channel:"Out1", value:"fir", settings_version:"16" },
   ]);
   assert.equal(await output.locator(".crossover-passes").isVisible(), false);
+  assert.equal(await plot.count(), 0);
   await output.getByRole("heading", { name: "FIR-Generator" }).waitFor();
   await output.getByRole("button", { name: "FIR-Generator lesen" }).click();
   await output.getByText("Hamming", { exact: true }).waitFor();
+  await output.getByRole("img", { name: /FIR-Grenzfrequenzen/ }).waitFor();
   await page.locator('.crossover-row[aria-controls="crossover-editor-Out2"]').click();
   const second = page.locator("#crossover-editor-Out2");
   await second.getByRole("heading", { name: "FIR-Generator" }).waitFor();
