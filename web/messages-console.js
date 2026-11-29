@@ -6,6 +6,8 @@ export const consoleMessages = {
   "Refresh settings": "Einstellungen aktualisieren",
   "Save current settings to {0} as {1}?": "Aktuelle Einstellungen in {0} als {1} speichern?",
   "Input clip": "Eingangsclip",
+  "Known bands only": "Nur ausgelesene Bänder",
+  "Band data unavailable": "Keine Daten für dieses Band",
   "Select device": "Gerät auswählen",
   "Command accepted · Readback pending": "Befehl angenommen · Rückmeldung vom DSP steht aus",
   "Device connection": "Geräteverbindung",

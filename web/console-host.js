@@ -2,9 +2,13 @@ import { t } from "./i18n.js";
 import { button, element, option, status } from "./settings-fields.js";
 
 const transports = { tcp: "Ethernet", usb: "USB", registered: "Registered device", simulation: "Simulator" };
+let fieldId = 0;
 function field(text, input) {
   const label = element("label", "field");
-  label.append(element("span", "", text), input);
+  const caption = element("span", "", text);
+  caption.id = `host-field-${++fieldId}`;
+  input.setAttribute("aria-labelledby", caption.id);
+  label.append(caption, input);
   return label;
 }
 

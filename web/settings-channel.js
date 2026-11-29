@@ -225,14 +225,17 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           !settingsVersionPattern.test(data.settings_version))) {
         throw new Error(t("The current EQ settings version is unavailable"));
       }
-      data.bands.forEach((band, index) => {
+      const bands = data.bands.map((band, index) => {
+        if (device.host && (band == null || (band.band === index + 1 &&
+            (band.frequency_hz == null || band.q == null || band.gain_db == null || band.type === "unknown" || band.bypass == null)))) return null;
         if (band?.band !== index + 1 || !Number.isFinite(band.frequency_hz) || !Number.isFinite(band.q) ||
             !Number.isFinite(band.gain_db) || !filterFields[3].choices.includes(band.type) ||
             typeof band.bypass !== "boolean") {
           throw new Error(t("Invalid EQ band {0} for {1}", index + 1, channel));
         }
+        return band;
       });
-      return { bands: data.bands, settingsVersion: data.settings_version };
+      return { bands, settingsVersion: data.settings_version };
     };
     const open = button(t("Open EQ editor"));
     open.dataset.icon = "eq";
@@ -254,8 +257,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const data = await readStructured(config.api);
       const isInput = inputIds.includes(channel);
       const rows = isInput ? data.inputs : data.outputs;
-      const channelIds = isInput ? inputIds : outputIds;
-      const row = Array.isArray(rows) && rows[channelIds.indexOf(channel)];
+      const row = Array.isArray(rows) && rows.find(item => item?.channel === channel);
       if (row?.channel !== channel) throw new Error(t("Missing {0} settings for {1}", config.title.toLowerCase(), channel));
       const values = config.keys.map((key, index) => {
         const value = row[key];

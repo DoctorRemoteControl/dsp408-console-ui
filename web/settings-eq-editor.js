@@ -3,7 +3,7 @@ import { button, channelLabel, displayDecimal, element, feedback, makeField, sta
 import { createEqCurve } from "./settings-eq-curve.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
-const bandValues = (band) => [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
+const bandValues = (band) => !band ? ["", "", "", "", ""] : [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
   band.type, band.bypass ? "on" : "off"];
 
 function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
@@ -107,7 +107,7 @@ function createBandTable(count, selectBand) {
         control.classList.toggle("draft", Boolean(draft));
         control.disabled = saving;
         const [frequency, q, gain, type, bypass] = valuesForBand(index);
-        const values = [displayDecimal(frequency), displayDecimal(q), displayDecimal(gain), t(type), bypass === "on" ? t("On") : t("Off")];
+        const values = [displayDecimal(frequency), displayDecimal(q), displayDecimal(gain), t(type), bypass === "" ? "—" : bypass === "on" ? t("On") : t("Off")];
         cells.forEach((cell, field) => { cell.textContent = values[field] || "—"; });
       });
     },
@@ -189,7 +189,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   let view = "magnitude";
   let saving = false;
   let needsRead = false;
-  const editable = () => dialog.open && isCurrent() && !saving && !needsRead && canEdit();
+  const editable = () => Boolean(bands[selected]) && dialog.open && isCurrent() && !saving && !needsRead && canEdit();
   const curve = createEqCurve(plot, {
     count, selectBand, editable, valuesForBand, phoneLayout: pages.landscape,
     dragBand(frequency, gain) {
@@ -245,6 +245,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     fields.disabled = !enabled;
     apply.disabled = !enabled || !drafts.get(selected)?.valid;
     readOnly.hidden = enabled || saving || needsRead;
+    readOnly.textContent = !bands[selected] ? t("Band data unavailable") : t("Read only · Editing requires current channel status and write access");
   }
 
   function selectBand(index) {
@@ -276,6 +277,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       }
     }
     bands = current;
+    if (!bands[selected]) selected = Math.max(0, bands.findIndex(Boolean));
     settingsVersion = version;
   }
 

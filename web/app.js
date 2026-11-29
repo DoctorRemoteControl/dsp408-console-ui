@@ -1021,7 +1021,12 @@ async function postSetting(operation, channel, [value, ...args], settingsVersion
     throw new Error(t("The response did not confirm the requested channel value"));
   }
   const updated = { ...previous, [key]: patch[key] };
-  validateChannelSettings(updated);
+  if (host) {
+    const actual = updated[key];
+    const valid = key === "muted" ? typeof actual === "boolean" : key === "phase" ? phases.has(actual) :
+      key === "name" ? typeof actual === "string" : Number.isFinite(actual);
+    if (!valid) throw new Error(t("The response did not confirm the requested channel value"));
+  } else validateChannelSettings(updated);
   currentChannels.set(channel, updated);
   renderChannelSettings(cards.get(channel), updated);
   if (liveMetering) {
