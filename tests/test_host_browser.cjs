@@ -41,11 +41,12 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.waitForFunction(()=>document.querySelectorAll(".channel-led").length===6);
   await page.locator("#nav-channel").click();
   await page.locator("#channel-select").selectOption("Out4");
-  await page.locator(".channel-tools [data-icon=eq]").click();
+  await page.locator("#nav-eq").click();
+  assert.equal(await page.locator("#channel-select").inputValue(), "Out4");
   await page.locator(".eq-point").first().waitFor();
   assert.equal(await page.locator(".eq-point").count(), 7);
   assert(await page.locator(".eq-editor input").first().isDisabled());
-  await page.locator(".eq-editor [data-icon=close]").click();
+  await page.locator("#nav-overview").click();
   assert.equal(await page.locator("#nav-routing").isVisible(), false);
   await page.locator("#host-connection summary").click();
   await page.locator("#host-disconnect").click();
@@ -70,7 +71,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
       connect:({id})=>{sessionStorage.selected=id;}, disconnect:()=>{throw Error('unexpected disconnect')},
       manage:()=>location.assign('/registry.html'),
       request:(op,{method,body,query})=>{
-        if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1']}};
+        if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1'],'--set-peq':['Out1']}};
         if(method==='POST'){
           window.sent=body;
           if(op==='gain')return {ok:true,outcome:'acknowledged'};
@@ -127,11 +128,17 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   assert.equal(await page.evaluate(()=>window.sent.settings_version),"10");
   await page.locator("#nav-channel").click();
   await page.locator("#channel-select").selectOption("Out1");
-  await page.locator(".channel-tools [data-icon=eq]").click();
+  await page.locator("#nav-eq").click();
   await page.getByText("Known bands only").waitFor();
   assert.equal(await page.locator(".eq-point:visible").count(),1);
-  await page.locator(".eq-editor [data-icon=close]").click();
+  await page.locator(".eq-editor-controls").getByLabel("Frequency (Hz)", {exact:true}).fill("750");
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.locator("#nav-channel").click();
+  assert.equal(await page.locator("#nav-eq").getAttribute("aria-current"), "page");
+  assert.equal(await page.locator(".eq-band-list .draft").count(), 1);
+  page.once("dialog", dialog => dialog.accept());
   await page.locator("#open-presets").click();
+  await page.locator("#nav-presets[aria-current=page]").waitFor();
   await page.getByRole("button",{name:"Read preset list"}).click();
   await page.waitForFunction(()=>document.querySelector("#presets-panel select")?.options.length===2);
   await page.locator("#host-connection summary").click();
@@ -142,7 +149,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.getByRole("heading",{name:"Registry"}).waitFor();
 });
 
-test("channel toolbar opens the right dynamics controls and honors USB write capabilities", async context => {
+test("the Dynamics tab follows the selected channel and honors USB write capabilities", async context => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
@@ -192,16 +199,16 @@ test("channel toolbar opens the right dynamics controls and honors USB write cap
   async function open(query, id) {
     await page.goto("http://dynamics.test/?host=desktop&" + query);
     await page.locator('#connection[data-state="online"]').waitFor();
-    await page.locator("#nav-channel").click();
+    await page.locator("#nav-dynamics").click();
     await page.locator("#channel-select").selectOption(id);
   }
   await open("lang=de", "InA");
-  const toolbar = page.locator(".channel-tools");
+  const toolbar = page.locator(".processor-tabs");
   const compressor = toolbar.getByRole("button", { name: "Kompressor", exact: true });
   await compressor.click();
   const input = page.locator("#channel-input-compressor");
-  assert.equal(await input.evaluate(panel => panel === document.activeElement), true);
-  assert.equal(await toolbar.getByRole("button", { name: "Limiter", exact: true }).count(), 0);
+  await input.waitFor();
+  assert.equal(await toolbar.getByRole("button", { name: "Limiter", exact: true }).isDisabled(), true);
   await input.getByLabel("Schwelle (dB)", { exact: true }).fill("-18");
   await input.getByRole("button", { name: "Übernehmen" }).click();
   await input.getByText("Änderung bestätigt", { exact: true }).waitFor();
@@ -211,8 +218,8 @@ test("channel toolbar opens the right dynamics controls and honors USB write cap
   await page.locator("#channel-select").selectOption("Out2");
   await toolbar.getByRole("button", { name: "Limiter", exact: true }).click();
   const limiter = page.locator("#channel-limiter");
-  assert.equal(await limiter.evaluate(panel => panel === document.activeElement), true);
-  assert.equal(await compressor.count(), 0);
+  await limiter.waitFor();
+  assert.equal(await compressor.isDisabled(), true);
   await limiter.locator('input[type="number"]:enabled').first().waitFor();
 
   await open("lang=en&classic&read-only", "Out2");
@@ -240,7 +247,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
     window.writes = [];
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
-        target:{transport:'registered', id:'test'}, reads:['crossovers-json','links-json','fir-mode-json','fir-json']}),
+        target:{transport:'registered', id:'test'}, reads:['matrix-json','crossovers-json','links-json','fir-mode-json','fir-json','presets-json']}),
       listTargets:() => [{id:'test',label:'USB'}],
       request:(op, {method,body,query}) => {
         if (method==='POST') {
@@ -273,6 +280,16 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   });
   await page.goto("http://crossover.test/?host=desktop&lang=de");
   await page.locator('#connection[data-state="online"]').waitFor();
+  await page.setViewportSize({width:375, height:700});
+  const tabs = page.locator(".view-tabs");
+  assert.deepEqual(await tabs.getByRole("button").allTextContents(),
+    ["Übersicht","Routing","Kanäle","EQ","Weichen","Dynamik","Presets"]);
+  assert.ok(await tabs.evaluate(node => node.scrollWidth > node.clientWidth));
+  const gear = page.getByRole("button", { name:"Geräteeinstellungen", exact:true });
+  const gearBefore = await gear.boundingBox();
+  await tabs.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+  assert.equal((await gear.boundingBox()).x, gearBefore.x);
+  await page.setViewportSize({width:844, height:390});
   await page.locator("#nav-crossover").click();
   await page.locator(".crossover-row").last().waitFor();
   assert.equal(await page.locator(".crossover-row").count(), 2);
@@ -324,4 +341,8 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   const second = page.locator("#crossover-editor-Out2");
   await second.getByRole("heading", { name: "FIR-Generator" }).waitFor();
   assert.equal(await second.locator('form[data-op="fir-mode"]').count(), 0);
+  await page.locator("#nav-channel").click();
+  assert.equal(await page.locator("#channel-select").inputValue(), "Out2");
+  await page.locator("#nav-crossover").click();
+  await second.waitFor();
 });

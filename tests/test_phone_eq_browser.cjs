@@ -5,7 +5,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
 
-async function openEditor(browser, options) {
+async function openEditor(browser, options, inline = false) {
   const page = await browser.newPage(options);
   await page.route("http://eq.test/**", async route => {
     const filename = new URL(route.request().url()).pathname.slice(1);
@@ -16,21 +16,27 @@ async function openEditor(browser, options) {
     }
     await route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-      <link rel="stylesheet" href="style.css"><button id="open">EQ</button>
+      <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="eq-inline.css"><button id="open">EQ</button>
+      <div id="mount"></div>
       <nav class="view-nav"><div class="level-leds" id="level-leds"></div></nav>
       <script type="module">
         import { openEqEditor } from "./settings-eq-editor.js";
-        import { filterFields } from "./settings-channel.js";
+        import { filterFields } from "./settings-eq.js";
         import { createLevelLeds } from "./level-leds.js";
         const ids = Array.from({length: 8}, (_, i) => "Out" + (i + 1));
         const leds = createLevelLeds(document.querySelector("#level-leds"), ["InA","InB","InC","InD"], ids);
         leds.rememberClips(new Map([["Out6", {clip: true}]]), new Date());
         const bands = Array.from({length: 9}, (_, index) => ({ frequency_hz: 40 * 2 ** index,
           q: 1, gain_db: index === 2 ? 9 : index === 5 ? -6 : 0, type: "peak", bypass: index === 2 }));
-        document.querySelector("#open").onclick = () => openEqEditor(
-          {channels: new Map(), queueTask: task => task()}, {
-            channel: "Out1", count: bands.length, specs: filterFields, readBands: () => ({bands}),
-            canEdit: () => true, isCurrent: () => true, onStatusUpdate: () => () => {},
+        window.writes = 0; window.cleanups = 0; window.reads = 0;
+        document.querySelector("#open").onclick = () => window.disposeEq = openEqEditor(
+          {channels: new Map(), queueTask: async task => {
+            if (window.pauseTask) await new Promise(resolve => { window.resumeTask = resolve; });
+            return task();
+          }, postSetting: () => { window.writes++; }}, {
+            channel: "Out1", count: bands.length, specs: filterFields, readBands: () => { window.reads++; return {bands}; },
+            mount: ${inline} ? document.querySelector("#mount") : undefined,
+            canEdit: () => true, isCurrent: () => true, onStatusUpdate: () => () => { window.cleanups++; },
           });
       </script>` });
   });
@@ -103,4 +109,43 @@ test("a mouse-operated landscape window keeps both PEQ panels visible", async co
   assert.equal(await page.locator(".eq-page-switch").isVisible(), false);
   assert.equal(await page.locator(".eq-editor-plot").isVisible(), true);
   assert.equal(await page.locator(".eq-editor-controls").isVisible(), true);
+});
+
+test("inline and fullscreen share the PEQ draft, selection and meter LEDs through disposal", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, {viewport: {width: 1120, height: 720}}, true);
+  const inline = page.locator("#mount .eq-editor");
+  const dialog = page.locator("dialog.eq-editor[open]");
+  await inline.locator(".eq-band-list button").nth(2).click();
+  await inline.locator('input[type="number"]').first().fill("725");
+  await inline.getByRole("button",{name:"Full screen",exact:true}).click();
+  assert.equal(await dialog.locator('input[type="number"]').first().inputValue(),"725");
+  assert.equal(await dialog.locator(".eq-band-list button").nth(2).getAttribute("aria-pressed"),"true");
+  await dialog.locator("#level-leds").waitFor();
+  await page.keyboard.press("Escape");
+  await inline.locator("canvas").waitFor();
+  assert.equal(await inline.locator('input[type="number"]').first().inputValue(),"725");
+  await page.locator(".view-nav #level-leds").waitFor();
+  assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,0]);
+  await inline.getByRole("button",{name:"Full screen",exact:true}).click();
+  await dialog.locator("#level-leds").waitFor();
+  await page.evaluate(()=>{disposeEq(); disposeEq();});
+  await page.locator(".view-nav #level-leds").waitFor();
+  assert.equal(await page.locator(".eq-editor").count(),0);
+  assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,1]);
+});
+
+test("disposal before an EQ Apply reaches the queue retires the pending write", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, {viewport: {width: 920, height: 660}}, true);
+  const inline = page.locator("#mount .eq-editor");
+  await inline.locator('input[type="number"]').first().fill("725");
+  await page.evaluate(() => { window.pauseTask = true; });
+  await inline.getByRole("button", {name:"Apply", exact:true}).click();
+  await page.waitForFunction(() => typeof window.resumeTask === "function");
+  await page.evaluate(() => { disposeEq(); resumeTask(); });
+  assert.deepEqual(await page.evaluate(() => [writes, reads, cleanups]), [0,1,1]);
+  assert.equal(await page.locator(".eq-editor").count(), 0);
 });

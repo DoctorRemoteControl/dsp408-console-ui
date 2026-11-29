@@ -10,7 +10,7 @@ test("German settings preserve DSP identifiers, option values and user-supplied 
     if (previous) Object.defineProperty(globalThis, "navigator", previous);
     else delete globalThis.navigator;
   });
-  const { filterFields } = await import("../web/settings-channel.js");
+  const { filterFields } = await import("../web/settings-eq.js");
   const { crossoverFields, crossoverPasses } = await import("../web/settings-crossover.js");
   const { channelLabel, displayDecimal } = await import("../web/settings-fields.js");
   const { formatFirBackup, testToneSineField, testToneSourceField } = await import("../web/settings-diagnostics.js");

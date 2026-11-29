@@ -142,7 +142,7 @@ function createBank(panel) {
 
 // The channel card and the comparison view share the same verified pair and draft handling.
 export async function populateCrossovers(panel, device, settings, forms, token, { channel, selection, invalidateRead }) {
-  const ids = selection ? device.outputIds : [channel];
+  const ids = selection ? device.outputIds.filter((id) => !device.host || device.canRead("crossovers-json", id)) : [channel];
   const crossoverRow = (data, id) => {
     const group = (device.host || data.firmware === "DSP408 V0104") && device.inputIds?.includes(id) ? data.inputs : data.outputs;
     return Array.isArray(group) ? group.find((item) => item?.channel === id) : undefined;
@@ -263,7 +263,8 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
       draftStatus.hidden = true;
       heading.append(draftStatus);
       const marker = cutoffRow(bank.list, id, label, () => {
-        selection.channel = id;
+        if (selection.select) selection.select(id);
+        else selection.channel = id;
         showSelection(true);
       });
       back.addEventListener("click", () => marker.row.focus());
@@ -409,8 +410,10 @@ export function createCrossoverView(device, settings, forms, controls, selection
   return function show() {
     const token = settings.beginView();
     controls.replaceChildren();
-    const populate = (panel, invalidateRead) =>
-      populateCrossovers(panel, device, settings, forms, token, { selection, invalidateRead });
+    const populate = (panel, invalidateRead) => {
+      const filterScope = device.inputIds.includes(selection.channel) ? { channel: selection.channel } : { selection };
+      return populateCrossovers(panel, device, settings, forms, token, { ...filterScope, invalidateRead });
+    };
     if (device.liveConsole) {
       forms.manualRead(controls, t("Read crossovers"), token, populate, device.cachedSettings);
       return;
