@@ -2,10 +2,30 @@
 
 The browser console for the Python, Electron, Java and OpenWrt DSP408 applications. Edit the screens, shared styles, symbols and German/English messages in `web/`. The device transports belong to the four host applications. This project starts from the MIT-licensed DSP408-on-OpenWrt console at revision d8191ec.
 
+## Develop the UI
+
+Open this project's `web/` to change the interface. Run `make test` for the export
+and JavaScript checks. `make test-browser` also exercises the shared host and
+landscape-phone EQ in Chromium. The browser tests require `playwright-core`
+on Node's module path and either its Chromium installation or a system browser
+specified by `CHROMIUM_PATH`.
+
 ## Bundle the UI
 
 From this repository, run `python3 tools/export_console.py /path/to/your/application/web`. Use `--ref COMMIT` to pin a release and `--check` to verify an existing copy. The exporter includes the digest of every shared asset and the source commit in `console-ui.json`. Installed apps can serve those files locally.
 
 A host can supply a sibling ES module named `console-adapter.js` and mark the shared index body with `data-console-host="true"`. An Electron window can load the index with `?host=desktop`. The adapter supplies device and connection data to the same renderers. The C50 uses its existing HTTP service. The standalone router Wi-Fi tool belongs to DSP408-on-OpenWrt.
+
+| Host | Export destination inside the host checkout |
+| --- | --- |
+| DSP408-on-OpenWrt | `web/` |
+| dsp408-console-tkinter (Python) | `dsp408_controller/web/` |
+| dsp408-console-electron | `console/` |
+| Open-DSP408-Controller | `dsp408-parent/dsp408-http/src/main/resources/web/console/` |
+
+Use the `revision` in the host's manifest with `--ref` and `--check` to verify
+that particular release. The exporter checks existing files before refreshing a
+bundle. If it finds a local edit, inspect the host's Git diff and carry the change
+into the owning project before running the export again.
 
 [Design](docs/design.md) · [Host adapter contract](docs/implementation.md)

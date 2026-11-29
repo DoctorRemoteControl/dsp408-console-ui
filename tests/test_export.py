@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+from hashlib import sha256
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,53 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExportTest(unittest.TestCase):
+    def test_source_directory_cannot_be_used_as_a_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            alias = Path(directory) / "ui-source"
+            alias.symlink_to(ROOT / "web", target_is_directory=True)
+            result = subprocess.run([sys.executable, str(ROOT / "tools/export_console.py"), str(alias), "--check"],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("UI source", result.stderr)
+
+    def test_refresh_preserves_local_edits_before_removing_obsolete_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            command = [sys.executable, str(ROOT / "tools/export_console.py"), directory]
+            subprocess.run(command, check=True, capture_output=True)
+            marker = target / "console-ui.json"
+            manifest = json.loads(marker.read_text())
+            old = target / "old-console.js"
+            old.write_bytes(b"previous export")
+            manifest["sha256"][old.name] = sha256(old.read_bytes()).hexdigest()
+            marker.write_text(json.dumps(manifest))
+            changed = target / "style.css"
+            changed.write_text("/* hand edited in host */")
+            before = marker.read_bytes()
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("style.css", result.stderr)
+            self.assertEqual(changed.read_text(), "/* hand edited in host */")
+            self.assertEqual(marker.read_bytes(), before)
+            self.assertTrue(old.is_file())
+
+    def test_unmanaged_collision_and_linked_asset_are_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "host"
+            target.mkdir()
+            asset = target / "style.css"
+            asset.write_text("existing host file")
+            command = [sys.executable, str(ROOT / "tools/export_console.py"), str(target)]
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(list(target.iterdir()), [asset])
+            external = root / "source.css"
+            asset.rename(external)
+            asset.symlink_to(external)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertEqual(external.read_text(), "existing host file")
+            self.assertEqual(list(target.iterdir()), [asset])
+
     def test_snapshot_is_offline_and_preserves_the_host_adapter(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)
