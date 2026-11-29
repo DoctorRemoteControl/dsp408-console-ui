@@ -322,6 +322,11 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await output.getByText("Änderung bestätigt", { exact: true }).waitFor();
   assert.equal(await frequency.inputValue(), "220");
   await handle.waitFor();
+  const generatorToggle = output.getByRole("button", { name: "FIR-Generator", exact: true });
+  await generatorToggle.click();
+  await output.getByRole("heading", { name: "FIR-Generator" }).waitFor();
+  assert.equal(await mode.inputValue(), "iir");
+  await generatorToggle.click();
   await mode.selectOption("fir");
   assert.equal(await page.evaluate(() => window.writes.length), 1);
   const modeForm = output.locator('form[data-op="fir-mode"]');

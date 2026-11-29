@@ -2363,6 +2363,7 @@ button.crossover-row[aria-pressed="true"] { background: #193520; border-color: v
 .crossover-output .settings-fields { grid-template-columns: minmax(4.6rem, .85fr) minmax(0, 1.5fr); }
 .crossover-output .settings-actions button { width: 100%; }
 .crossover-signal-path { margin-block-end: .45rem; }
+.crossover-generator-toggle { margin-block: .65rem; }
 .crossover-signal-path .control-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
