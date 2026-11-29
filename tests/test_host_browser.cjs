@@ -127,3 +127,84 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.getByRole("button",{name:"Manage devices"}).click();
   await page.getByRole("heading",{name:"Registry"}).waitFor();
 });
+
+test("channel toolbar opens the right dynamics controls and honors USB write capabilities", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
+  page.setDefaultTimeout(4000);
+  const adapter = `export function createHost() {
+    const profile = new URLSearchParams(location.search);
+    const classic = profile.has('classic'), editable = !profile.has('read-only');
+    const firmware = classic ? 'DSP408 V0104' : 'FIR408 V0113P';
+    const inputs = ['InA'], outputs = ['Out1','Out2'];
+    const channels = [...inputs, ...outputs].map(id => ({id, name:id, gain_db:0, delay_ms:0,
+      phase:'normal', muted:false, level_db:-19, clip:false, limiter_active:false}));
+    const scope = classic ? 'output' : 'input';
+    const write = scope + '-compressor';
+    const version = '15';
+    let threshold = -20;
+    window.writes = [];
+    const values = channel => ({channel, threshold_db:threshold, ratio:2, attack_ms:30,
+      release_ms:300, knee_db:2, frequency_hz:1000, type:0});
+    return {
+      describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
+        target:{transport:'registered', id:'test'}, reads:['limiters-json',scope+'-compressors-json'],
+        readChannels:{'limiters-json':outputs,[scope+'-compressors-json']:classic ? outputs : inputs}}),
+      listTargets:() => [{id:'test',label:'USB'}],
+      request:(op, {method,body}) => {
+        if (op==='status'||op==='meters') return {firmware,channels,settings_version:version};
+        if (op==='capabilities') return {firmware,write_channels:{'--set-gain':[], '--set-mute':[],
+          '--set-limiter':editable ? outputs : [], ['--set-'+write]:editable ? (classic ? outputs : inputs) : []}};
+        if (op==='limiters-json') return {firmware,outputs:outputs.map(values),settings_version:version};
+        if (op===scope+'-compressors-json') return {firmware,
+          [classic?'outputs':'inputs']:(classic?outputs:inputs).map(values),settings_version:version};
+        if (method==='POST' && editable && [write,'limiter'].includes(op)) {
+          window.writes.push({op, ...body});
+          threshold = Number(body.value);
+          return {ok:true,outcome:'verified'};
+        }
+        throw Error('Unexpected operation: '+op);
+      }
+    };
+  }`;
+  await page.route("http://dynamics.test/**", async route => {
+    const name = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = name === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", name));
+    await route.fulfill({ body, contentType: name.endsWith(".html") ? "text/html" :
+      name.endsWith(".css") ? "text/css" : "text/javascript" });
+  });
+
+  async function open(query, id) {
+    await page.goto("http://dynamics.test/?host=desktop&" + query);
+    await page.locator('#connection[data-state="online"]').waitFor();
+    await page.locator("#nav-channel").click();
+    await page.locator("#channel-select").selectOption(id);
+  }
+  await open("lang=de", "InA");
+  const toolbar = page.locator(".channel-tools");
+  const compressor = toolbar.getByRole("button", { name: "Kompressor", exact: true });
+  await compressor.click();
+  const input = page.locator("#channel-input-compressor");
+  assert.equal(await input.evaluate(panel => panel === document.activeElement), true);
+  assert.equal(await toolbar.getByRole("button", { name: "Limiter", exact: true }).count(), 0);
+  await input.getByLabel("Schwelle (dB)", { exact: true }).fill("-18");
+  await input.getByRole("button", { name: "Übernehmen" }).click();
+  await input.getByText("Änderung bestätigt", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.writes.map(({op,channel,value,settings_version}) =>
+    [op, channel, value, settings_version])), [["input-compressor", "InA", "-18", "15"]]);
+
+  await page.locator("#channel-select").selectOption("Out2");
+  await toolbar.getByRole("button", { name: "Limiter", exact: true }).click();
+  const limiter = page.locator("#channel-limiter");
+  assert.equal(await limiter.evaluate(panel => panel === document.activeElement), true);
+  assert.equal(await compressor.count(), 0);
+  await limiter.locator('input[type="number"]:enabled').first().waitFor();
+
+  await open("lang=en&classic&read-only", "Out2");
+  await toolbar.getByRole("button", { name: "Compressor", exact: true }).click();
+  const output = page.locator("#channel-output-compressor");
+  await output.getByText("Read-only over this USB connection", { exact: true }).waitFor();
+  assert.equal(await output.locator("form").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+});
