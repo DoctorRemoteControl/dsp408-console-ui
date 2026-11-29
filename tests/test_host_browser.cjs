@@ -96,6 +96,10 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.goto("http://console.test/?host=desktop&lang=en");
   const out = page.locator('.channel[data-channel="Out1"]');
   await page.waitForFunction(() => window.statusVersion === "10");
+  const input = page.locator('.channel[data-channel="InA"]');
+  await input.locator(".strip-disclosure").click();
+  await input.getByText("Gain is read-only on this channel", { exact: true }).waitFor();
+  assert.equal(await input.locator('input[type="range"]').isVisible(), false);
   await page.evaluate(()=>{window.sampleAt=new Date(Date.now()-60000).toISOString()});
   await page.waitForFunction(()=>document.querySelector("#live-meter-reading").dateTime===window.sampleAt &&
     document.querySelector("#live-meter-status").dataset.state==="stale");
@@ -105,6 +109,16 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await out.getByText("Mute setting confirmed").waitFor();
   const slider = out.locator("input[type=range]");
   await out.locator(".strip-disclosure").click();
+  await slider.scrollIntoViewIfNeeded();
+  const range = await slider.boundingBox();
+  assert.ok(range);
+  const sliderY = range.y + range.height / 2;
+  await page.mouse.move(range.x + range.width * 0.82, sliderY);
+  await page.mouse.down();
+  await page.mouse.move(range.x + range.width * 0.6, sliderY, { steps: 5 });
+  await page.mouse.up();
+  assert.notEqual(await slider.inputValue(), "0");
+  assert.equal(await page.evaluate(() => window.sent.value), "on");
   await slider.fill("-8");
   await page.evaluate(()=>{window.revision="11"});
   await page.waitForFunction(()=>window.statusVersion==="11");
