@@ -1,5 +1,6 @@
 import { t } from "./i18n.js";
 import { button, channelLabel, displayDecimal, element, feedback, numberField, readOnlyValues, reloadButton, selectField, status } from "./settings-fields.js";
+import { populateFirGenerator, populateFirMode } from "./settings-fir.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 const crossoverModes = [["bypass", "Bypass"],
@@ -43,6 +44,9 @@ function cutoffRow(list, channel, label, select) {
   const linkBadge = element("span", "channel-link-badge");
   name.append(linkBadge);
   if (label !== channel) name.append(element("small", "", label.slice(channel.length + 3)));
+  const signalPath = element("small");
+  signalPath.hidden = true;
+  name.append(signalPath);
   const track = element("span", "crossover-track");
   track.setAttribute("aria-hidden", "true");
   track.append(element("i", "crossover-band"));
@@ -59,12 +63,19 @@ function cutoffRow(list, channel, label, select) {
   list.append(row);
   let description;
   function labelRow() {
-    row.setAttribute("aria-label", description + (row.dataset.draft === "true" ? t(" · Unapplied changes") : ""));
+    const current = signalPath.hidden ? description : description + " · " + signalPath.textContent;
+    row.title = current;
+    row.setAttribute("aria-label", current + (row.dataset.draft === "true" ? t(" · Unapplied changes") : ""));
   }
   return {
     row,
     draft(active) {
       row.dataset.draft = String(active);
+      labelRow();
+    },
+    setMode(mode) {
+      signalPath.textContent = mode.toUpperCase();
+      signalPath.hidden = false;
       labelRow();
     },
     update(filters, link) {
@@ -89,7 +100,6 @@ function cutoffRow(list, channel, label, select) {
       const detail = (filter) => filter.mode === "bypass" ? "Bypass" :
         displayDecimal(filter.frequency_hz) + " Hz · " + modeLabels.get(filter.mode);
       description = t("{0} · High-pass {1} · Low-pass {2}", label, detail(filters.hp), detail(filters.lp)) + " · " + link.label;
-      row.title = description;
       labelRow();
     },
   };
@@ -202,6 +212,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     return filterValues(crossoverRow(latest, id)[pass]);
   }
 
+  const modeReads = [];
   for (const id of ids) {
     const output = crossoverRow(initial, id);
     const record = { updates: new Map(), link: linkFor(initial, id) };
@@ -238,6 +249,31 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     record.linkNote = element("p", "crossover-link-note", linkNote(record.link));
     parent.append(record.linkNote);
     const passes = element("div", "crossover-passes");
+    if (initial.firmware === "FIR408 V0113P" && device.outputIds.includes(id) && device.canRead("fir-mode-json", id)) {
+      const modePanel = element("section", "crossover-signal-path");
+      parent.append(modePanel);
+      let generator;
+      const onMode = (mode) => {
+        const firActive = mode === "fir";
+        passes.hidden = firActive;
+        if (record.warning) record.warning.hidden = firActive;
+        record.marker?.setMode(mode);
+        if (firActive && !generator && device.canRead("fir-json", id)) {
+          generator = element("section", "crossover-fir");
+          generator.append(element("h4", "", t("FIR generator")));
+          parent.append(generator);
+          forms.manualRead(generator, t("Read FIR generator"), token,
+            (content) => populateFirGenerator(content, device, settings, forms, id, token), device.cachedSettings);
+        }
+        if (generator) generator.hidden = !firActive;
+      };
+      const modeRead = populateFirMode(modePanel, device, settings, forms, id, token, {
+        onMode, canEdit: () => record.link.state === "independent",
+      }).catch((error) => {
+        if (settings.sameView(token)) feedback(status(modePanel), "error", t("Read failed · {0}", error.message));
+      });
+      modeReads.push(modeRead);
+    }
     parent.append(passes);
     record.renderPasses = (output) => {
       passes.replaceChildren();
@@ -261,6 +297,8 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
           getSettingsVersion: (device.cachedSettings || device.host) ? () => version : undefined,
           requireDraft: Boolean(bank),
           canEdit: () => record.link.state === "independent",
+          readOnlyMessage: (device.host?.transport ?? device.host?.target?.transport) === "usb" ?
+            t("Read-only over this USB connection") : undefined,
           action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,
           onDraftChange: bank ? (active) => {
             if (active) drafts.add(pass);
@@ -280,6 +318,8 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     };
     record.renderPasses(output);
   }
+  await Promise.all(modeReads);
+  if (!settings.sameView(token)) return;
   if (bank) showSelection();
 }
 

@@ -222,3 +222,74 @@ test("channel toolbar opens the right dynamics controls and honors USB write cap
   assert.equal(await output.locator("form").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
 });
+
+test("FIR408 crossover compares outputs and switches the selected signal path", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
+  page.setDefaultTimeout(4000);
+  const adapter = `export function createHost() {
+    const firmware = 'FIR408 V0113P', inputs = ['InA'], outputs = ['Out1', 'Out2'];
+    const channels = [...inputs, ...outputs].map(id => ({id, name:id, gain_db:0, phase:'normal', delay_ms:0,
+      muted:false, level_db:-19, clip:false, limiter_active:false}));
+    const modes = {Out1:'iir', Out2:'fir'};
+    const version = '15';
+    const link = channel => ({channel, state:'independent', owner:null, members:[]});
+    window.writes = [];
+    return {
+      describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
+        target:{transport:'registered', id:'test'}, reads:['crossovers-json','links-json','fir-mode-json','fir-json']}),
+      listTargets:() => [{id:'test',label:'USB'}],
+      request:(op, {method,body,query}) => {
+        if (method==='POST') {
+          if (op!=='fir-mode'||body.channel!=='Out1') throw Error('Unexpected write');
+          window.writes.push(body);
+          modes[body.channel] = body.value;
+          return {ok:true,outcome:'verified'};
+        }
+        const snapshot = {firmware, settings_version:version};
+        if (op==='status'||op==='meters') return {...snapshot, channels};
+        if (op==='capabilities') return {firmware, write_channels:{'--set-gain':[], '--set-mute':[],
+          '--set-crossover':['Out1'], '--set-fir-mode':['Out1'], '--set-fir-generator':[]}};
+        if (op==='links-json') return {...snapshot, inputs:inputs.map(link), outputs:outputs.map(link)};
+        if (op==='crossovers-json') return {...snapshot, outputs:outputs.map(channel => ({channel,
+          hp:{frequency_hz:100, mode:'lr24'}, lp:{frequency_hz:3000, mode:'lr24'}}))};
+        if (op==='fir-mode-json') return {...snapshot, channel:query.channel, mode:modes[query.channel]};
+        if (op==='fir-json') return {...snapshot, outputs:outputs.map(channel => ({channel, type:'lowpass',
+          window:'hamming', hp_hz:100, lp_hz:3000, taps:512}))};
+        throw Error('Unexpected read: '+op);
+      }
+    };
+  }`;
+  await page.route("http://crossover.test/**", async route => {
+    const name = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = name === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", name));
+    await route.fulfill({body, contentType:name.endsWith(".html") ? "text/html" :
+      name.endsWith(".css") ? "text/css" : "text/javascript"});
+  });
+  await page.goto("http://crossover.test/?host=desktop&lang=de");
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-crossover").click();
+  await page.locator(".crossover-row").last().waitFor();
+  assert.equal(await page.locator(".crossover-row").count(), 2);
+  const output = page.locator("#crossover-editor-Out1");
+  const mode = output.getByLabel("FIR/IIR-Modus", { exact: true });
+  await mode.waitFor();
+  assert.equal(await mode.inputValue(), "iir");
+  await output.getByRole("spinbutton", { name: "Frequenz (Hz)" }).first().waitFor();
+  await mode.selectOption("fir");
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await output.locator('form[data-op="fir-mode"]').getByRole("button", { name: "Übernehmen" }).click();
+  await output.getByText("Änderung bestätigt", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.writes), [
+    { channel:"Out1", value:"fir", settings_version:"15" },
+  ]);
+  assert.equal(await output.locator(".crossover-passes").isVisible(), false);
+  await output.getByRole("heading", { name: "FIR-Generator" }).waitFor();
+  await output.getByRole("button", { name: "FIR-Generator lesen" }).click();
+  await output.getByText("Hamming", { exact: true }).waitFor();
+  await page.locator('.crossover-row[aria-controls="crossover-editor-Out2"]').click();
+  const second = page.locator("#crossover-editor-Out2");
+  await second.getByRole("heading", { name: "FIR-Generator" }).waitFor();
+  assert.equal(await second.locator('form[data-op="fir-mode"]').count(), 0);
+});

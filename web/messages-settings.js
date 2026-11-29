@@ -118,6 +118,7 @@ export const settingsMessages = {
   "Read compressor": "Kompressor lesen",
   "Read limiter": "Limiter lesen",
   "IIR Crossover": "IIR-Frequenzweiche",
+  "Crossover": "Frequenzweiche",
   "Read crossover": "Frequenzweiche lesen",
   "Compare outputs": "Ausgänge vergleichen",
   "Read FIR/IIR mode": "FIR/IIR-Modus lesen",

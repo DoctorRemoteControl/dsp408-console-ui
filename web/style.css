@@ -2322,6 +2322,15 @@ button.crossover-row[aria-pressed="true"] { background: #193520; border-color: v
 .crossover-output .crossover-pass:last-child h4 { color: var(--lp-color); }
 .crossover-output .settings-fields { grid-template-columns: minmax(4.6rem, .85fr) minmax(0, 1.5fr); }
 .crossover-output .settings-actions button { width: 100%; }
+.crossover-signal-path { margin-block-end: .45rem; }
+.crossover-signal-path .control-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: .5rem;
+}
+.crossover-signal-path .control-form > .settings-fields { grid-template-columns: minmax(0, 1fr); }
+.crossover-signal-path .control-form > .control-feedback { grid-column: 1 / -1; }
 #crossover-controls > .settings-actions { margin-bottom: .5rem; }
 .crossover-workspace #crossover-controls { overflow: auto; padding: .5rem; }
 .crossover-workspace-actions { display: flex; align-items: center; gap: .4rem; }
