@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110a">
+  <title data-i18n>DSP408 · Live Meters</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./control-icons.css">
+  <script type="module" src="./live.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell header-layout">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <h1>DSP408 <span class="preview" data-i18n>Live meters</span></h1>
+          <p id="firmware" class="firmware">Firmware —</p>
+        </div>
+      </div>
+      <dl class="preset">
+        <dt data-i18n>Last reading</dt>
+        <dd><time id="last-reading">—</time></dd>
+      </dl>
+      <p id="meter-feedback" class="connection" data-state="loading" role="status" data-i18n>Loading saved meter reading …</p>
+      <select id="ui-language" class="language-picker" aria-label="Language / Sprache">
+        <option value="en" lang="en">English</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="shell">
+    <noscript><p lang="en">Enable JavaScript to view the meters.</p><p lang="de">Für die Pegelanzeige bitte JavaScript aktivieren.</p></noscript>
+    <div class="manual-level-bar"><div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel levels"></div></div>
+    <div class="channel-picker">
+      <label hidden><span data-i18n>Simulated model</span>
+        <select id="mini-sim-model"><option value="mini">4x4 Mini</option><option value="mini-pro">4x4 Mini Pro</option></select>
+      </label>
+      <button id="mini-open" type="button" data-icon="channel" aria-haspopup="dialog" aria-controls="mini-settings" hidden data-i18n>Mini settings</button>
+      <button id="read-meters" data-icon="refresh" type="button" disabled data-i18n>Read levels once</button>
+    </div>
+    <p id="input-indicators" hidden>
+      <span data-i18n>Input signal</span> <strong id="input-signal">—</strong>
+      <span aria-hidden="true">·</span>
+      <span data-i18n>Input CLIP</span> <strong id="input-clip">—</strong>
+    </p>
+    <div id="view-overview" class="view">
+      <section aria-labelledby="inputs-title">
+        <h2 id="inputs-title" data-i18n>Inputs</h2>
+        <div class="channels" id="inputs"></div>
+      </section>
+      <section aria-labelledby="outputs-title" class="outputs">
+        <h2 id="outputs-title" data-i18n>Outputs</h2>
+        <div class="channels" id="outputs"></div>
+      </section>
+    </div>
+    <dialog id="mini-settings" class="workspace-dialog mini-workspace" aria-labelledby="mini-title">
+      <header>
+        <h2 id="mini-title" data-i18n>Mini settings</h2>
+        <button id="mini-close" type="button" class="icon-only" data-icon="close" data-i18n-title data-i18n-aria
+          title="Close" aria-label="Close" data-i18n>Close</button>
+      </header>
+      <div class="mini-settings-content">
+        <div class="channel-picker">
+          <label><span data-i18n>View</span>
+            <select id="mini-topic">
+              <option value="channels" data-i18n>Channel settings</option>
+              <option value="links" data-i18n>Channel links</option>
+              <option value="routing" data-i18n>Routing</option>
+              <option value="crossovers" data-i18n>Crossovers</option>
+              <option value="peq">PEQ</option>
+              <option value="dynamics" data-i18n>Dynamics</option>
+              <option value="tone" data-i18n>Test tone</option>
+              <option value="presets" data-i18n>Presets</option>
+            </select>
+          </label>
+          <label id="mini-output-picker" hidden><span data-i18n>Output</span>
+            <select id="mini-output"><option>Out1</option><option>Out2</option><option>Out3</option><option>Out4</option></select>
+          </label>
+          <button id="read-mini-settings" data-icon="refresh" type="button" data-i18n>Read settings</button>
+        </div>
+        <p id="mini-feedback" role="status"></p>
+        <div id="mini-values"></div>
+      </div>
+    </dialog>
+    <section id="compact-crossovers" aria-labelledby="compact-crossovers-title" hidden>
+      <h2 id="compact-crossovers-title" data-i18n>Crossovers</h2>
+      <button id="read-crossovers" data-icon="refresh" type="button" data-i18n>Read crossovers</button>
+      <p id="crossover-feedback" role="status"></p>
+      <table id="compact-crossover-table" hidden>
+        <thead><tr>
+          <th scope="col" data-i18n>Channel</th>
+          <th scope="col" data-i18n>High-pass</th>
+          <th scope="col" data-i18n>Low-pass</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="live-links" aria-labelledby="live-links-title" hidden>
+      <h2 id="live-links-title" data-i18n>Channel links</h2>
+      <button id="read-links" data-icon="refresh" type="button" data-i18n>Read channel links</button>
+      <p id="links-feedback" role="status"></p>
+      <table id="live-link-table" hidden>
+        <thead><tr>
+          <th scope="col" data-i18n>Channel</th>
+          <th scope="col" data-i18n>Link status</th>
+          <th scope="col" data-i18n>Group owner</th>
+          <th scope="col" data-i18n>Group members</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="live-dynamics" aria-labelledby="live-dynamics-title" hidden>
+      <h2 id="live-dynamics-title" data-i18n>Dynamics</h2>
+      <button id="read-dynamics" data-icon="refresh" type="button" data-i18n>Read dynamics</button>
+      <p id="dynamics-feedback" role="status"></p>
+      <div id="dynamics-tables" hidden></div>
+    </section>
+    <section id="live-test-tone" aria-labelledby="live-test-tone-title" hidden>
+      <h2 id="live-test-tone-title" data-i18n>Test tone</h2>
+      <button id="read-test-tone" data-icon="refresh" type="button" data-i18n>Read test tone</button>
+      <p id="test-tone-feedback" role="status"></p>
+      <dl id="test-tone-values" class="control-values" hidden>
+        <div><dt data-i18n>Active source</dt><dd id="test-tone-source"></dd></div>
+        <div><dt data-i18n>Stored sine frequency</dt><dd id="test-tone-sine"></dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <template id="channel-template">
+    <article class="channel">
+      <header class="channel-heading">
+        <h3 class="channel-name"></h3>
+      </header>
+      <div class="meter-heading">
+        <span class="meter-label" data-i18n>Level</span>
+        <span class="indicators" hidden>
+          <span class="indicator clip" hidden></span>
+          <span class="indicator limiter" hidden></span>
+        </span>
+        <span class="level">— dB</span>
+      </div>
+      <div class="meter" aria-hidden="true"><div class="meter-fill"></div></div>
+      <div class="meter-scale" aria-hidden="true"><span>−60</span><span>−30</span><span>0</span><span>+40</span></div>
+    </article>
+  </template>
+</body>
+</html>
