@@ -149,6 +149,7 @@ export function mountLinkEdits(panel, device, settings, token) {
         if (!device.host) savePlan(undefined);
         feedback(result, "success", t("Channel links confirmed by DSP readback."));
         try {
+          if (device.host) await device.getCapabilities();
           state = await readState();
         } catch {
           // The verified apply reply remains valid even if the next read fails.

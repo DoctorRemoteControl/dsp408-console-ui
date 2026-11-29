@@ -79,7 +79,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
         }
         if(op==='status'||op==='meters') {
           if(op==='status')window.statusVersion=window.revision;
-          return {firmware,channels:channels.map(c=>({...c,muted:c.id==='Out1'&&window.sent?.value==='on'?true:c.muted})),settings_version:window.revision};
+          return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),channels:channels.map(c=>({...c,muted:c.id==='Out1'&&window.sent?.value==='on'?true:c.muted})),settings_version:window.revision};
         }
         if(op==='peq-json')return {firmware,channel:query.channel,settings_version:window.revision,
           bands:[null,{band:2,frequency_hz:500,q:1,gain_db:3,type:'peak',bypass:false}]};
@@ -96,6 +96,10 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.goto("http://console.test/?host=desktop&lang=en");
   const out = page.locator('.channel[data-channel="Out1"]');
   await page.waitForFunction(() => window.statusVersion === "10");
+  await page.evaluate(()=>{window.sampleAt=new Date(Date.now()-60000).toISOString()});
+  await page.waitForFunction(()=>document.querySelector("#live-meter-reading").dateTime===window.sampleAt &&
+    document.querySelector("#live-meter-status").dataset.state==="stale");
+  await page.evaluate(()=>{delete window.sampleAt});
   const mute = out.getByRole("button", {name:"Mute Out1",exact:true});
   await mute.click();
   await out.getByText("Mute setting confirmed").waitFor();

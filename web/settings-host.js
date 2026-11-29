@@ -131,6 +131,7 @@ export function mountHostPresets(panel, run, device, settings) {
       const reply = await post(device, saving ? "preset-store" : "preset-recall", fields);
       if (reply?.ok !== true) throw new Error(t("The response did not confirm the preset command"));
       settings.discardPresetDrafts();
+      await device.getCapabilities();
       await device.refreshStatus();
       await readDirectory();
       if (saving) name.field.value = "";

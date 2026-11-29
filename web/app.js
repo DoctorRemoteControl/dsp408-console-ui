@@ -532,6 +532,10 @@ async function readLiveMeters() {
 }
 
 async function getCapabilities() {
+  if (host) {
+    capabilities = undefined;
+    for (const card of cards.values()) renderControls(card);
+  }
   const data = await request(operationUrl("capabilities"));
   const gain = data?.write_channels?.["--set-gain"];
   const mute = data?.write_channels?.["--set-mute"];
@@ -553,6 +557,23 @@ function showMeterReading(channels, at = new Date(), remember = true) {
   if (remember) levelLeds.rememberClips(channels, at);
 }
 
+function showHostMeters(data, channels) {
+  const timestamped = Object.hasOwn(data, "recorded_at");
+  const at = timestamped ? Date.parse(data.recorded_at) : Date.now();
+  const age = Date.now() - at;
+  const fresh = Number.isFinite(at) && (data.meter_fresh ?? (!timestamped || (age >= -1000 && age <= 2500)));
+  if (!fresh) {
+    for (const card of cards.values()) renderMeter(card);
+    if (Number.isFinite(at)) setLiveReading(liveMeterReading, new Date(at).toISOString());
+    const detail = liveMeterReading.dateTime ? t(" · Last reading is out of date") : "";
+    setLiveMeterStatus("stale", t("Waiting for current levels") + detail);
+    return;
+  }
+  updateMiniIndicators(data);
+  showMeterReading(channels, new Date(at));
+  setLiveMeterStatus("online", "");
+}
+
 function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters = true, saved = false } = {}) {
   const channels = channelsById(data);
   const writable = liveWrites && !liveMetering && (statusValid || enableLiveWrites);
@@ -568,8 +589,10 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
     setLiveReading(liveReading, recordedAt);
   }
   levelLeds.setFirmware(data.firmware);
-  if (includeMeters) {
-    if (host) updateMiniIndicators(data);
+  if (includeMeters && host) {
+    if (data.channels.some(row => Object.hasOwn(row, "level_db") || Object.hasOwn(row, "editor_level_db")))
+      showHostMeters(data, channels);
+  } else if (includeMeters) {
     showMeterReading(channels, liveConsole ? new Date(recordedAt) : new Date(), !saved);
     setLiveMeterStatus("online", "");
   }
@@ -714,10 +737,11 @@ async function refreshMeters(meterIsCurrent) {
     return;
   }
   if (host && data.settings_version != null && cachedSettingsVersion !== data.settings_version) {
+    await getCapabilities();
     await refreshStatus({meterIsCurrent});
     if (meterIsCurrent && !meterIsCurrent()) return;
   }
-  if (host) updateMiniIndicators(data);
+  if (host) return showHostMeters(data, channels);
   showMeterReading(channels);
   setLiveMeterStatus("online", "", liveConsole && !liveMetering);
   if (liveConsole) {

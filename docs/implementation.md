@@ -17,7 +17,7 @@ Export `createHost()`, returning an object with these asynchronous methods.
 ## Reading and writing
 
 - Return the native snapshot revision as `settings_version` when a read has an editable counterpart. Submit the displayed revision with the edit and reject stale baselines with HTTP status 409. A meter envelope can carry a changed settings revision to trigger a fresh status read.
-- Return `{ok:true,outcome:"acknowledged"}` for a command that has only a transport acknowledgement. A verified scalar write can return `{ok:true,outcome:"verified",readback:{id,...}}`. Unknown measurements and unsupported fields can be null. Aggregate Mini input signal and clip flags describe the entire input bank.
+- Return `{ok:true,outcome:"acknowledged"}` for a command that has only a transport acknowledgement. A verified scalar write can return `{ok:true,outcome:"verified",readback:{id,...}}`. Unknown measurements and unsupported fields can be null. A timestamped meter response carries the original sample time in `recorded_at` and can supply `meter_fresh` from its native validity checks. Aggregate Mini input signal and clip flags describe the entire input bank.
 - Advertise preset operations and return the actual directory or `capabilities.preset_slots`. Simulated Mini store/recall uses the simulator's own revision. Expose a recoverable channel-link plan through `link-edit-capabilities.saved_plan`, scoped to firmware and endpoint. The UI sends its opaque token back to the host to apply or discard the plan.
 - Hosts own connection lifetimes. Python serves the local UI on loopback and tracks open browser tabs. Java keeps device registration and its monitoring and management permissions on the server. Router-specific Wi-Fi configuration lives in the OpenWrt checkout.
 
