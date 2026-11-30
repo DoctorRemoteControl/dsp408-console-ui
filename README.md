@@ -13,7 +13,7 @@ the device identifies it and shows unknown occupancy when a host supplies only s
 
 ## Chat and MCP
 
-Pair the connected console with the optional local companion to read device settings and review crossover proposals from an OpenAI chat or MCP client. The companion and the standalone stdio entry point run on the operator’s computer. [Setup, key handling and tools](docs/assistant.md)
+Use **Assistant → Set up assistant** to pair the connected console and configure the optional OpenAI key. The Assistant tab shows the conversation and crossover proposals for local review. MCP clients can also read device settings and propose changes. The companion and the standalone stdio entry point run on the operator’s computer. [Setup, key handling and tools](docs/assistant.md)
 
 ## Develop the UI
 

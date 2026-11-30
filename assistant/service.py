@@ -22,12 +22,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
+if __package__:
+    from .credential_store import CredentialStore, CredentialStoreError
+else:
+    from credential_store import CredentialStore, CredentialStoreError
+
 DEFAULT_TOKEN_FILE = (
     Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "dsp408-assistant" / "token"
 )
 TOOLS_PATH = Path(__file__).resolve().parents[1] / "web" / "assistant-tools.json"
 TOOL_NAMES = {"dsp_status", "dsp_read_crossovers", "dsp_propose_crossover"}
-ROUTES = {"/v1/" + name for name in ("attach", "detach", "poll", "result", "tool", "chat")}
+ROUTES = {"/v1/" + name for name in ("attach", "detach", "poll", "result", "tool", "chat", "settings")}
 DEVICE_REFUSALS = {
     "unavailable": "This operation is unavailable on the selected DSP connection.",
     "read_only": "The selected DSP connection is read-only for this setting.",
@@ -178,11 +183,15 @@ class Session:
         self.commands = {}
         self.history = deque(maxlen=MAX_HISTORY)
         self.chatting = False
+        self.openai_key = None
 
 
 class Broker:
     def __init__(self, poll_timeout, tool_timeout, lease):
         self.condition = threading.Condition()
+        # A new owner can pair once an authorized OS credential mutation finishes.
+        # Device polling and tool dispatch continue throughout the mutation.
+        self.ownership_lock = threading.Lock()
         self.owner = None
         self.poll_timeout = poll_timeout
         self.tool_timeout = tool_timeout
@@ -204,9 +213,13 @@ class Broker:
 
     def active(self):
         if self.owner and time.monotonic() - self.owner.last_poll >= self.lease:
-            self.owner = None
-            self.condition.notify_all()
+            self.release()
         return self.owner
+
+    def release(self):
+        self.owner.openai_key = None
+        self.owner = None
+        self.condition.notify_all()
 
     def session(self, session_id):
         owner = self.active()
@@ -215,17 +228,16 @@ class Broker:
         return owner
 
     def attach(self):
-        with self.condition:
+        with self.ownership_lock, self.condition:
             if self.active():
                 raise Problem(409, "Another console is already attached.")
             self.owner = Session()
             return {"session": self.owner.id}
 
     def detach(self, session_id):
-        with self.condition:
+        with self.ownership_lock, self.condition:
             self.session(session_id)
-            self.owner = None
-            self.condition.notify_all()
+            self.release()
             return {}
 
     def poll(self, session_id):
@@ -333,15 +345,92 @@ def client_history(value):
     return value
 
 
+def valid_openai_key(value):
+    return isinstance(value, str) and re.fullmatch(r"[!-~]{1,1024}", value) is not None
+
+
+def key_settings(server, params):
+    fields(params, ("session", "action"), ("key", "scope"))
+    action = params["action"]
+    scope = params.get("scope")
+    if action == "status":
+        fields(params, ("session", "action"))
+    elif action in ("set", "remove") and scope in ("session", "saved"):
+        if action == "set":
+            fields(params, ("session", "action", "scope", "key"))
+            if not valid_openai_key(params["key"]):
+                raise Problem(400, "Enter a valid OpenAI API key.")
+        else:
+            fields(params, ("session", "action", "scope"))
+    else:
+        raise Problem(400, "Invalid key settings request.")
+
+    broker, store = server.broker, server.credential_store
+    session_id = params["session"]
+    with server.settings_lock:
+        with broker.condition:
+            owner = broker.session(session_id)
+            if scope == "session":
+                owner.openai_key = params.get("key")
+        if scope == "saved":
+            with broker.ownership_lock:
+                with broker.condition:
+                    broker.session(session_id)
+                try:
+                    if action == "set":
+                        store.set(params["key"])
+                    else:
+                        store.delete()
+                except CredentialStoreError:
+                    raise Problem(
+                        503, "The operating system credential store is unavailable or locked."
+                    ) from None
+                if action == "set":
+                    with broker.condition:
+                        broker.session(session_id).openai_key = None
+
+        can_remember = True
+        if scope == "saved":
+            has_saved_key = action == "set"
+        else:
+            try:
+                has_saved_key = store.has_key()
+            except CredentialStoreError:
+                can_remember = has_saved_key = False
+        with broker.condition:
+            owner = broker.session(session_id)
+            if owner.openai_key:
+                source = "session"
+            elif has_saved_key:
+                source = "saved"
+            elif server.use_env_key and valid_openai_key(os.environ.get("OPENAI_API_KEY")):
+                source = "environment"
+            else:
+                source = "none"
+        return {"key_source": source, "can_remember": can_remember, "has_saved_key": has_saved_key}
+
+
+def chat_key(server, session_id, request_key):
+    with server.settings_lock:
+        with server.broker.condition:
+            owner = server.broker.session(session_id)
+            key = owner.openai_key if request_key == "" else request_key
+        if request_key == "" and key is None:
+            try:
+                key = server.credential_store.get()
+            except CredentialStoreError:
+                pass
+            if key is None and server.use_env_key:
+                key = os.environ.get("OPENAI_API_KEY")
+        if not valid_openai_key(key):
+            raise Problem(400, "Enter an OpenAI API key.")
+        return key
+
+
 def run_chat(server, params):
     fields(params, ("session", "model", "message"), ("key", "history"))
     broker = server.broker
     model, message = params["model"], params["message"]
-    key = params.get("key", "")
-    if key == "" and server.use_env_key:
-        key = os.environ.get("OPENAI_API_KEY", "")
-    if not isinstance(key, str) or not re.fullmatch(r"[!-~]{1,1024}", key):
-        raise Problem(400, "Enter an OpenAI API key.")
     if not isinstance(model, str) or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", model):
         raise Problem(400, "Invalid OpenAI model.")
     if not text_field(message, MAX_TEXT):
@@ -360,6 +449,7 @@ def run_chat(server, params):
         return value
 
     try:
+        key = chat_key(server, owner.id, params.get("key", ""))
         user_entry = {"role": "user", "content": redact(message)}
         items = [{"role": x["role"], "content": redact(x["content"])} for x in history]
         items.append(user_entry)
@@ -567,6 +657,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/tool":
             fields(body, ("name", "arguments"))
             return {"result": broker.dispatch(body["name"], body["arguments"])}
+        if self.path == "/v1/settings":
+            return key_settings(self.server, body)
         return run_chat(self.server, body)
 
 
@@ -594,6 +686,7 @@ def make_server(
     tool_timeout=25,
     lease=45,
     use_env_key=False,
+    credential_store=None,
 ):
     if bind == "localhost":
         bind = "127.0.0.1"
@@ -635,6 +728,8 @@ def make_server(
         server.broker = broker
         server.provider = provider
         server.use_env_key = use_env_key
+        server.credential_store = CredentialStore() if credential_store is None else credential_store
+        server.settings_lock = threading.Lock()
         return server
     except BaseException:
         server.server_close()
@@ -661,7 +756,7 @@ def main():
     parser.add_argument("--tls-cert", help="PEM certificate chain for an HTTPS listener")
     parser.add_argument("--tls-key", help="PEM private key for the HTTPS listener")
     parser.add_argument(
-        "--use-env-key", action="store_true", help="use OPENAI_API_KEY only when the chat omits its key"
+        "--use-env-key", action="store_true", help="allow OPENAI_API_KEY as the chat key fallback"
     )
     args = parser.parse_args()
     try:

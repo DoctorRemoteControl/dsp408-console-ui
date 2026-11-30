@@ -209,6 +209,25 @@ class ProviderTransportTest(unittest.TestCase):
         )
 
 
+class MemoryCredentialStore:
+    """Private stand-in for the operator's OS credential manager."""
+
+    def __init__(self):
+        self.key = None
+
+    def has_key(self):
+        return self.key is not None
+
+    def get(self):
+        return self.key
+
+    def set(self, key):
+        self.key = key
+
+    def delete(self):
+        self.key = None
+
+
 class EndpointTest(unittest.TestCase):
     def setUp(self):
         self.provider_inputs = []
@@ -219,6 +238,7 @@ class EndpointTest(unittest.TestCase):
             return self.responses.pop(0)
 
         self.token = "local-pairing-placeholder"
+        self.store = MemoryCredentialStore()
         self.server = service.make_server(
             "127.0.0.1",
             0,
@@ -228,6 +248,7 @@ class EndpointTest(unittest.TestCase):
             poll_timeout=0.1,
             tool_timeout=0.5,
             lease=3,
+            credential_store=self.store,
         )
         self.port = self.server.server_port
         thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02})
@@ -352,6 +373,188 @@ class EndpointTest(unittest.TestCase):
             "chat",
             {"session": session, "model": "gpt-4.1-mini", "key": key, "message": message, **extra},
         )
+
+    def settings(self, session, action="status", **params):
+        return self.post("settings", {"session": session, "action": action, **params})
+
+    def assert_configured_chat(self, session, expected_key):
+        self.responses.append(self.answer(f"rotated {expected_key}"))
+        chat = {"session": session, "model": "test", "message": f"accidentally pasted {expected_key}"}
+        self.assertEqual(self.post("chat", chat), {"text": "rotated [redacted]"})
+        self.assertEqual(self.provider_inputs[-1][0], expected_key)
+        self.assertNotIn(expected_key, json.dumps(self.provider_inputs[-1][1]))
+
+    def test_status_and_scope_changes_return_metadata_without_reading_secrets(self):
+        owner = self.attach()
+        empty = {"key_source": "none", "can_remember": True, "has_saved_key": False}
+        with mock.patch.object(self.store, "get", side_effect=AssertionError("unexpected secret read")):
+            self.assertEqual(self.settings(owner), empty)
+            self.assertEqual(
+                self.settings(owner, "set", scope="saved", key="saved-placeholder"),
+                {**empty, "key_source": "saved", "has_saved_key": True},
+            )
+            self.assertEqual(
+                self.settings(owner, "set", scope="session", key="volatile-placeholder"),
+                {**empty, "key_source": "session", "has_saved_key": True},
+            )
+            self.assertEqual(
+                self.settings(owner, "remove", scope="saved"), {**empty, "key_source": "session"}
+            )
+            self.assertEqual(self.settings(owner, "remove", scope="session"), empty)
+
+    def test_chat_resolves_session_saved_then_explicit_environment_with_legacy_override(self):
+        owner = self.attach()
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "environment-placeholder"}):
+            self.assertEqual(self.settings(owner)["key_source"], "none")
+            self.server.use_env_key = True
+            self.assertEqual(self.settings(owner)["key_source"], "environment")
+            self.assert_configured_chat(owner, "environment-placeholder")
+            self.settings(owner, "set", scope="saved", key="saved-placeholder")
+            self.settings(owner, "set", scope="session", key="session-placeholder")
+            self.assert_configured_chat(owner, "session-placeholder")
+            self.responses.append(self.answer("ok"))
+            self.assertEqual(self.chat(owner, key="legacy-placeholder")[0], 200)
+            self.assertEqual(self.provider_inputs[-1][0], "legacy-placeholder")
+            self.settings(owner, "remove", scope="session")
+            self.assert_configured_chat(owner, "saved-placeholder")
+            self.settings(owner, "set", scope="session", key="temporary-placeholder")
+            self.settings(owner, "set", scope="saved", key="replacement-placeholder")
+            self.assert_configured_chat(owner, "replacement-placeholder")
+            self.post("detach", {"session": owner})
+            owner = self.attach()
+            self.assert_configured_chat(owner, "replacement-placeholder")
+            self.settings(owner, "remove", scope="saved")
+            self.assert_configured_chat(owner, "environment-placeholder")
+            self.assertEqual(os.environ["OPENAI_API_KEY"], "environment-placeholder")
+
+    def test_session_key_expires_and_is_never_saved(self):
+        owner = self.attach()
+        for expire in (False, True):
+            self.settings(owner, "set", scope="session", key="temporary-placeholder")
+            self.assert_configured_chat(owner, "temporary-placeholder")
+            if expire:
+                with self.server.broker.condition:
+                    self.server.broker.owner.last_poll -= self.server.broker.lease
+            else:
+                self.post("detach", {"session": owner})
+            owner = self.attach()
+            self.assertEqual(self.settings(owner)["key_source"], "none")
+            self.assertEqual(self.chat(owner, key="")[0], 400)
+        self.assertIsNone(self.store.key)
+
+    def test_settings_validate_request_and_ownership_before_keyring_access(self):
+        owner = self.attach()
+        save = {"session": owner, "action": "set", "scope": "saved", "key": "private-placeholder"}
+        for update in (
+            {"key": ""},
+            {"key": "bad\nkey"},
+            {"key": None},
+            {"scope": "environment"},
+            {"action": "status"},
+            {"action": "remove"},
+            {"action": []},
+        ):
+            self.assertEqual(self.request("settings", {**save, **update})[0], 400)
+        self.assertEqual(
+            self.request("settings", save, headers={"Authorization": "Bearer wrong"})[0], 401
+        )
+        self.post("detach", {"session": owner})
+        self.attach()
+        with mock.patch.object(self.store, "has_key", side_effect=AssertionError("unpaired lookup")):
+            self.assertEqual(self.request("settings", {"session": owner, "action": "status"})[0], 409)
+            self.assertEqual(self.request("settings", save)[0], 409)
+        self.assertIsNone(self.store.key)
+
+    def test_locked_store_preserves_volatile_key_and_sanitizes_failures(self):
+        owner = self.attach()
+        failure = service.CredentialStoreError("private-placeholder")
+        with (
+            mock.patch.object(self.store, "has_key", side_effect=failure),
+            mock.patch.object(self.store, "set", side_effect=failure),
+            mock.patch.object(self.store, "delete", side_effect=failure),
+            mock.patch.object(self.store, "get", side_effect=failure),
+        ):
+            self.assertEqual(
+                self.settings(owner),
+                {"key_source": "none", "can_remember": False, "has_saved_key": False},
+            )
+            self.settings(owner, "set", scope="session", key="volatile-placeholder")
+            for action, data in (("set", {"key": "new-placeholder"}), ("remove", {})):
+                status, _, body = self.request(
+                    "settings", {"session": owner, "action": action, "scope": "saved", **data}
+                )
+                self.assertEqual(status, 503)
+                self.assertNotIn("placeholder", json.dumps(body))
+            self.assert_configured_chat(owner, "volatile-placeholder")
+            self.settings(owner, "remove", scope="session")
+            self.server.use_env_key = True
+            with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "environment-placeholder"}):
+                self.assert_configured_chat(owner, "environment-placeholder")
+
+    def test_unavailable_store_allows_pairing_session_chat_and_device_tools(self):
+        with mock.patch.object(self.store, "has_key", side_effect=service.CredentialStoreError):
+            owner = self.attach()
+            self.assertEqual(
+                self.settings(owner),
+                {"key_source": "none", "can_remember": False, "has_saved_key": False},
+            )
+            self.settings(owner, "set", scope="session", key="temporary-placeholder")
+            self.assert_configured_chat(owner, "temporary-placeholder")
+            pending = self.workers.submit(self.post, "tool", {"name": "dsp_status", "arguments": {}})
+            command = self.poll(owner)
+            self.post("result", {"session": owner, "id": command["id"], "result": {"test": True}})
+            self.assertEqual(pending.result(), {"result": {"test": True}})
+
+    def test_replacing_console_during_store_lookup_does_not_apply_settings_to_new_owner(self):
+        owner = self.attach()
+        started, resume = threading.Event(), threading.Event()
+
+        def has_key():
+            started.set()
+            self.assertTrue(resume.wait(2))
+            return False
+
+        with mock.patch.object(self.store, "has_key", side_effect=has_key):
+            pending = self.workers.submit(
+                self.request,
+                "settings",
+                {"session": owner, "action": "set", "scope": "session", "key": "stale-placeholder"},
+            )
+            self.assertTrue(started.wait(1))
+            try:
+                self.post("detach", {"session": owner})
+                successor = self.attach()
+                self.assertEqual(self.post("poll", {"session": successor}), {})
+            finally:
+                resume.set()
+            self.assertEqual(pending.result()[0], 409)
+        self.assertEqual(self.settings(successor)["key_source"], "none")
+
+    def test_saved_key_mutation_can_poll_and_finishes_before_another_console_can_pair(self):
+        owner = self.attach()
+        entered_store, resume_store = threading.Event(), threading.Event()
+
+        def slow_set(key):
+            entered_store.set()
+            self.assertTrue(resume_store.wait(2))
+            self.store.key = key
+
+        with mock.patch.object(self.store, "set", side_effect=slow_set):
+            saving = self.workers.submit(
+                self.request, "settings",
+                {"session": owner, "action": "set", "scope": "saved", "key": "saved-placeholder"},
+            )
+            self.assertTrue(entered_store.wait(1))
+            try:
+                self.assertEqual(self.post("poll", {"session": owner}), {})
+                detaching = self.workers.submit(self.post, "detach", {"session": owner})
+                with self.assertRaises(concurrent.futures.TimeoutError):
+                    detaching.result(timeout=0.1)
+            finally:
+                resume_store.set()
+            detaching.result()
+            self.assertIn(saving.result()[0], (200, 409))
+        self.assert_configured_chat(self.attach(), "saved-placeholder")
 
     @staticmethod
     def answer(text):

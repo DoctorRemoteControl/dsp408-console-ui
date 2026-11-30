@@ -57,3 +57,48 @@ test("the connected console routes assistant reads and confirmed writes through 
   assert.deepEqual(result.posts, [{ channel:"Out1", value:"hp", arg1:"1000", arg2:"bw24", settings_version:"12", readback:"1" }]);
   assert.deepEqual(result.confirmed.actual, {frequency_hz:1000,mode:"bw24"});
 });
+
+test("the assistant and its settings remain accessible across views on a host without diagnostics", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 800 } });
+  const adapter = `export function createHost() {
+    return {
+      describe:()=>({connected:true,inputs:[],outputs:['Out1'],transports:[],readOnly:true,
+        reads:['status','capabilities'],writes:[],identity:'device-1',label:'Studio DSP'}),
+      request(op) {
+        const firmware='DSP408 V0104';
+        if(op==='capabilities') return {firmware,write_channels:{'--set-gain':[],'--set-mute':[]}};
+        return {firmware,channels:[{id:'Out1',name:'Sub',gain_db:0,phase:'normal',muted:false,delay_ms:0,level_db:-21,clip:false}]};
+      }
+    };
+  }`;
+  await page.route("http://device.test/**", async route => {
+    const filename = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    await route.fulfill({ body: filename === "console-adapter.js" ? adapter :
+      await fs.readFile(path.join(__dirname, "../web", filename)), contentType: filename.endsWith(".html") ?
+      "text/html" : filename.endsWith(".css") ? "text/css" : "text/javascript" });
+  });
+  await page.goto("http://device.test/?host=desktop");
+  const assistant = page.locator("#nav-assistant");
+  await assistant.click({ timeout: 3000 });
+  assert.deepEqual(await page.locator(".view-tabs button").evaluateAll(tabs => tabs.map(tab => tab.id)),
+    ["nav-common", "nav-inputs", "nav-outputs", "nav-assistant"]);
+  assert.match(await page.locator("#assistant-device").innerText(), /Studio DSP/);
+  await page.locator("#assistant-setup").click();
+  assert.ok(await page.locator("#assistant-pairing").isVisible());
+  assert.ok(await page.locator("#assistant-key").evaluate(el => el.closest("#view-diagnostics") && el.type === "password"));
+  await page.locator("#assistant-model").fill("test-model");
+  await page.locator("#assistant-back").click();
+  assert.equal(await assistant.getAttribute("aria-current"), "page");
+  await page.locator("#nav-outputs").click();
+  await page.locator("#nav-diagnostics").click();
+  assert.equal(await page.locator("#assistant-model").inputValue(), "test-model");
+  assert.ok(await page.locator("#assistant-settings").isVisible());
+  for (const width of [320, 375, 844, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    assert.ok(await page.locator("body").evaluate(el => el.scrollWidth <= window.innerWidth), "settings at " + width);
+    const strip = await page.locator(".view-tabs").evaluate(el => ({ scroll: el.scrollWidth, available: el.clientWidth }));
+    assert.ok(strip.scroll <= strip.available, "tab strip at " + width + "px: " + JSON.stringify(strip));
+  }
+});

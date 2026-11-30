@@ -72,7 +72,7 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.locator("#nav-delay").waitFor();
   assert.deepEqual(await page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id)),
     ["nav-overview","nav-delay"]);
-  assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge"]);
+  assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge", "Assistent"]);
   await selectChannel(page, "Out4");
   assert.equal(await page.locator("[data-channel-tab]:visible").count(), 4);
   await page.locator("#nav-eq").click();
@@ -382,7 +382,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await page.setViewportSize({width:375, height:700});
   const tabs = page.locator(".view-tabs");
   assert.deepEqual(await tabs.getByRole("button").allTextContents(),
-    ["Gemeinsam","Eingänge","Ausgänge"]);
+    ["Gemeinsam","Eingänge","Ausgänge","Assistent"]);
   assert.ok(await tabs.evaluate(node => node.scrollWidth <= node.clientWidth));
   const gear = page.getByRole("button", { name:"Geräteeinstellungen", exact:true });
   const gearBefore = await gear.boundingBox();
