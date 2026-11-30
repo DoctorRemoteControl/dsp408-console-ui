@@ -418,11 +418,14 @@ test("the USB meters page opens presets for an attached non-Mini DSP", async t =
   const channels = channelIds.map(id => ({id,level_db:-40,clip:false,limiter_active:false}));
   const sample = {firmware,channels,recorded_at:"2026-11-30T00:00:00Z"};
   const slots = Array.from({length:19}, (_, i) => ({slot:"U" + String(i + 1).padStart(2, "0"), name:"", available:false}));
+  let probes = 0;
   await page.route("http://fir-usb.test/**", async route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "live.html";
     if (file === "initial-meters.json") return route.fulfill({json:sample});
     if (file.startsWith("cgi-bin/")) {
       const op = file.split("/").at(-1);
+      if (op === "capabilities" && ++probes === 1) return route.fulfill({status:503,json:{error:"DSP unavailable"}});
+      if (op === "meters") return route.fulfill({json:sample});
       const data = op === "capabilities" ? {firmware,transport:"usb",preset_slots:slots.map(row=>row.slot),preset_write:true} :
         op === "presets-json" ? {firmware,active_name:"Default Preset",slots} :
         {firmware,slot:"F00"};
@@ -432,7 +435,10 @@ test("the USB meters page opens presets for an attached non-Mini DSP", async t =
     if (file === "live.html") body = body.toString().replace("<body>", '<body data-usb-presets="true">');
     await route.fulfill({body,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
   });
+  const failedProbe = page.waitForResponse(response => response.url().endsWith("/capabilities") && response.status() === 503);
   await page.goto("http://fir-usb.test/?lang=en");
+  await failedProbe;
+  await page.locator("#read-meters").click();
   await page.locator("#live-presets-open").click();
   const dialog = page.locator("#live-presets");
   await dialog.getByText("U19", {exact:true}).waitFor();

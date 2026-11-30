@@ -117,7 +117,9 @@ function showUsbPresets(identity) {
     if (![19, 20, 30].includes(count)) return;
     usbPresetCapabilities = { count, writable: caps.preset_write === true };
     openPresets.hidden = false;
-  }).catch(() => {});
+  }).catch(() => {
+    if (generation === usbPresetGeneration) usbPresetIdentity = undefined;
+  });
 }
 
 async function reloadUsbPresets() {
