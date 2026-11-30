@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
+const { swipe } = require("./touch-swipe.js");
 
 async function editorPage(context, options = {}, autoOpen = false) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -92,6 +93,39 @@ test("painting, numeric editing and keyboard editing share the selected point an
   await page.locator("#open").click();
   assert.equal(await gain.inputValue(), "-7");
   assert.deepEqual(await page.evaluate(() => window.files), []);
+});
+
+test("FIR graph background scrolls on a phone while taps and point drags edit the response", async context => {
+  const page = await editorPage(context, { viewport: { width: 390, height: 540 }, hasTouch: true, isMobile: true });
+  const layout = page.locator(".fir-painter-layout");
+  const graph = page.locator(".fir-painter-graph");
+  const points = graph.locator(".fir-painter-point");
+  const initial = await points.count();
+  const { x, y, width, height } = await graph.boundingBox();
+  const blank = { x: x + width / 2, y: y + height * .75 };
+  assert(await layout.evaluate(node => node.scrollHeight > node.clientHeight + 80));
+  await layout.evaluate(node => node.addEventListener("scrollend", () => { window.firScrollEnded = true; }, { once: true }));
+  await swipe(page, blank, 0, -100);
+  await page.waitForFunction(() => document.querySelector(".fir-painter-layout").scrollTop > 40, null, { timeout: 1500 });
+  assert.equal(await points.count(), initial, "scrolling on the graph does not add a point");
+
+  await page.waitForFunction(() => window.firScrollEnded);
+  await layout.evaluate(node => { node.scrollTop = 0; });
+  await page.touchscreen.tap(blank.x, blank.y);
+  assert.equal(await points.count(), initial + 1);
+  const marker = graph.locator('.fir-painter-point[aria-pressed="true"]');
+  await page.waitForFunction(() => {
+    const node = document.querySelector('.fir-painter-point[aria-pressed="true"]');
+    const rect = node?.getBoundingClientRect();
+    return rect && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  });
+  const old = await marker.getAttribute("aria-label");
+  const grip = await marker.boundingBox();
+  const start = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+  assert(await marker.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), start));
+  await swipe(page, start, 20, -40);
+  assert.notEqual(await marker.getAttribute("aria-label"), old, "a gesture starting on a point edits it");
+  assert.equal(await layout.evaluate(node => node.scrollTop), 0);
 });
 
 test("import keeps independent reference bytes and measurement while exporting and preparing only the design", async context => {

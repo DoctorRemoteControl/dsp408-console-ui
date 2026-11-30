@@ -2187,7 +2187,6 @@ body:has(.workspace-dialog[open]) {
   .routing-workspace .routing-detail {
     max-height: 100%;
     overflow: auto;
-    overscroll-behavior: contain;
   }
 
   .routing-workspace .control-card {
