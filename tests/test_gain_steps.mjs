@@ -27,7 +27,10 @@ test("editable dB fields preview the step for their own DSP control", async () =
     [filterFields[2], -3.19, -3.1], [filterFields[2], 3.19, 3.1],
     [gate.fields[0], -60.3, -60], [limiter.fields[0], 9.9, 9.5], [compressor.fields[0], -0.49, 0],
   ]) assert.equal(spec.storedDb(entered) || 0, expected);
-  assert.equal(limiter.fields[4].step, 1);
+  const knee = limiter.fields[4];
+  assert.equal(knee.step, 1);
+  assert.equal(knee.storedDb("6.000"), 6);
+  assert.ok(Number.isNaN(knee.storedDb("6.00000000000000000001")));
 });
 
 test("typed decimals retain their side of a device step before binary conversion", async () => {
