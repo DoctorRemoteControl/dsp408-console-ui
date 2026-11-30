@@ -63,6 +63,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const adapter = `export function createHost() {
     const firmware='DSP204 V0104', inputs=['InA'], outputs=['Out1'];
     const channels=[...inputs,...outputs].map(id=>({id,name:null,gain_db:0,phase:null,delay_ms:null,muted:null,level_db:null,clip:null,limiter_active:null}));
+    let gain = 0;
     window.revision='10';
     return {
       describe:()=>({connected:true,label:sessionStorage.selected||'A',target:{transport:'registered',id:sessionStorage.selected||'A'},
@@ -74,13 +75,18 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
         if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1'],'--set-peq':['Out1']}};
         if(method==='POST'){
           window.sent=body;
-          if(op==='gain')return {ok:true,outcome:'acknowledged'};
+          if(op==='gain'){
+            if(!window.verifyGain)return {ok:true,outcome:'acknowledged'};
+            const target=Number(body.value);
+            gain=window.mismatchGain?-21:target < -20 ? Math.round(target * 2) / 2 : target;
+            return {ok:true,outcome:'verified',readback:{id:'Out1',gain_db:gain}};
+          }
           if(op==='mute')return {ok:true,outcome:'verified',readback:{id:'Out1',muted:true}};
           throw Error('unexpected write');
         }
         if(op==='status'||op==='meters') {
           if(op==='status')window.statusVersion=window.revision;
-          return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),channels:channels.map(c=>({...c,muted:c.id==='Out1'&&window.sent?.value==='on'?true:c.muted})),settings_version:window.revision};
+          return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),channels:channels.map(c=>({...c,gain_db:c.id==='Out1'?gain:c.gain_db,muted:c.id==='Out1'&&window.sent?.value==='on'?true:c.muted})),settings_version:window.revision};
         }
         if(op==='peq-json')return {firmware,channel:query.channel,settings_version:window.revision,
           bands:[null,{band:2,frequency_hz:500,q:1,gain_db:3,type:'peak',bypass:false}]};
@@ -126,6 +132,23 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await out.locator(".gain-form button[type=submit]").click();
   await out.getByText("Command accepted · Readback pending").waitFor();
   assert.equal(await page.evaluate(()=>window.sent.settings_version),"10");
+  await page.evaluate(() => { window.verifyGain = true; });
+  await slider.fill("-24.3");
+  await out.locator(".apply").click();
+  await out.getByText("Gain confirmed · -24.5 dB").waitFor();
+  assert.equal(await page.evaluate(() => window.sent.value), "-24.5");
+  assert.equal(await slider.inputValue(), "-24.5");
+  await slider.press("ArrowRight");
+  assert.equal(await slider.inputValue(), "-24");
+  await slider.fill("-20");
+  await slider.press("ArrowLeft");
+  assert.equal(await slider.inputValue(), "-20.5");
+  await slider.press("ArrowRight");
+  await slider.press("ArrowRight");
+  assert.equal(await slider.inputValue(), "-19.9");
+  await page.evaluate(() => { window.mismatchGain = true; });
+  await out.locator(".apply").click();
+  await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
   await page.locator("#nav-channel").click();
   await page.locator("#channel-select").selectOption("Out1");
   await page.locator("#nav-eq").click();
