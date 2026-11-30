@@ -27,7 +27,7 @@ name there and confirm **Import FIR file** to write it.
 
 ## Chat and MCP
 
-Use **Assistant → Set up assistant** to pair the connected console and configure the optional OpenAI key. The Assistant tab shows the conversation and crossover proposals for local review. MCP clients can also read device settings and propose changes. The companion and the standalone stdio entry point run on the operator’s computer. [Setup, key handling and tools](docs/assistant.md)
+Open **Assistant**, enter an OpenAI API key and select **Start chat**. The console can read the selected device and show proposed crossover changes for local review. **Assistant settings → External MCP connection** lets you pair the optional companion with external MCP clients or use credentials on the companion computer. [Setup, key handling and tools](docs/assistant.md)
 
 ## Develop the UI
 

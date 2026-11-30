@@ -73,19 +73,25 @@ test("the assistant and its settings remain accessible across views on a host wi
       }
     };
   }`;
-  await page.route("http://device.test/**", async route => {
+  await page.route("https://device.test/**", async route => {
     const filename = new URL(route.request().url()).pathname.slice(1) || "index.html";
     await route.fulfill({ body: filename === "console-adapter.js" ? adapter :
       await fs.readFile(path.join(__dirname, "../web", filename)), contentType: filename.endsWith(".html") ?
       "text/html" : filename.endsWith(".css") ? "text/css" : "text/javascript" });
   });
-  await page.goto("http://device.test/?host=desktop");
+  await page.goto("https://device.test/?host=desktop");
   const assistant = page.locator("#nav-assistant");
   await assistant.click({ timeout: 3000 });
   assert.deepEqual(await page.locator(".view-tabs button").evaluateAll(tabs => tabs.map(tab => tab.id)),
     ["nav-common", "nav-inputs", "nav-outputs", "nav-assistant"]);
   assert.match(await page.locator("#assistant-device").innerText(), /Studio DSP/);
+  await page.locator("#assistant-direct-key:enabled").waitFor({ state: "visible", timeout: 3000 });
+  assert.equal(await page.locator("#assistant-direct-key").getAttribute("type"), "password");
   await page.locator("#assistant-setup").click();
+  assert.ok(await page.locator("#assistant-key").isVisible());
+  assert.ok(await page.locator("#assistant-mcp > summary").isVisible());
+  assert.ok(await page.locator("#assistant-pairing").isHidden());
+  await page.locator("#assistant-mcp > summary").click();
   assert.ok(await page.locator("#assistant-pairing").isVisible());
   assert.ok(await page.locator("#assistant-key").evaluate(el => el.closest("#view-diagnostics") && el.type === "password"));
   await page.locator("#assistant-model").fill("test-model");

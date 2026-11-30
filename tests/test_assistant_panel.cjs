@@ -30,8 +30,11 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
       if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
       const payload = request.postDataJSON();
       requests.push({ origin: url.origin, endpoint: url.pathname, token: request.headers().authorization, payload });
+      if (url.origin === "https://api.openai.com" && url.pathname === "/v1/responses" && config.openai) {
+        return route.fulfill({ headers, json: await config.openai(payload) });
+      }
       if (url.origin !== companion) return route.abort();
-      if (url.pathname === "/v1/attach") return route.fulfill({ headers, json: { session: "test-session" } });
+      if (url.pathname === "/v1/attach") return route.fulfill({ headers, json: { session: config.session || "test-session" } });
       if (url.pathname === "/v1/settings") {
         if (config.beforeSettings) await config.beforeSettings(payload);
         if (config.settingsUnavailable) return route.fulfill({ status: 503, headers, json: { error: "Unavailable" } });
@@ -49,6 +52,7 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
         if (rejectPoll) return route.fulfill({ status: 409, headers, json: { error: "Console session is no longer active." } });
         return route.fulfill({ headers, json: commands.shift() || {} });
       }
+      if (url.pathname === "/v1/result" && config.beforeResult) await config.beforeResult(payload);
       if (url.pathname === "/v1/result" && payload.id === expiredResult)
         return route.fulfill({ status: 409, headers, json: { error: "Tool request is no longer pending." } });
       if (url.pathname === "/v1/chat") return route.fulfill({ headers, json: { text: "<b>123 Hz</b>" } });
@@ -60,14 +64,23 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
       export function createHost() {
         const firmware = "DSP408 V0104", channel = "Out2";
         const channels = [{id:channel,name:"Sub",gain_db:0,phase:"normal",muted:false,delay_ms:0,level_db:-20,clip:false}];
+        window.deviceWrites = [];
+        window.deviceVersion = "7";
+        const filters = ${JSON.stringify(proposal.filters)};
         return {
           describe: () => ({connected:true,label:"Studio",identity:"test-device",inputs:[],outputs:[channel],transports:[],
             reads:["status","capabilities","crossovers-json"],writes:["crossover"]}),
-          request(op) {
-            if (op === "status") return {firmware,channels,settings_version:"7"};
+          request(op, {method, body}) {
+            if (method === "POST") window.deviceWrites.push({op, body});
+            if (op === "crossover" && method === "POST") {
+              // The 120 Hz request maps to the 119.36 Hz firmware selector.
+              filters[body.value] = {frequency_hz:119.36,mode:body.arg2};
+              return {ok:true,readback:{channel,...filters}};
+            }
+            if (op === "status") return {firmware,channels,settings_version:window.deviceVersion};
             if (op === "capabilities") return {firmware,write_channels:{"--set-crossover":[channel],"--set-gain":[],"--set-mute":[]}};
-            if (op === "crossovers-json") return {firmware,settings_version:"7",
-              outputs:[{channel, ...${JSON.stringify(proposal.filters)}}], output_links:[{channel,state:"independent",owner:null,members:[]}]};
+            if (op === "crossovers-json") return {firmware,settings_version:window.deviceVersion,
+              outputs:[{channel, ...filters}], output_links:[{channel,state:"independent",owner:null,members:[]}]};
             throw Error("Unknown test operation " + op);
           },
         };
@@ -104,19 +117,25 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
     const body = await fs.readFile(path.join(__dirname, "../web", file)).catch(() => null);
     if (!body) return route.fulfill({ status: 404, body: "" });
     return route.fulfill({ body, contentType: file.endsWith(".html") ? "text/html" :
-      file.endsWith(".css") ? "text/css" : "text/javascript" });
+      file.endsWith(".css") ? "text/css" : file.endsWith(".json") ? "application/json" : "text/javascript" });
   });
   await page.goto(consoleUrl);
-  if (config.fullConsole) await page.locator("#assistant-chat-hint").filter({ hasText: /Companion/ }).waitFor({ state: "attached" });
+  if (config.fullConsole) await page.locator("#assistant-direct-form:not([hidden])").waitFor({ state: "attached" });
   else await page.waitForFunction(() => window.ready);
   const panel = page.locator("main");
   return { page, panel, requests, commands, companion,
     rejectPoll() { rejectPoll = true; }, expireResult(id) { expiredResult = id; } };
 }
 
-async function pair(panel, url) {
+async function openMcp(panel) {
+  const mcp = panel.locator("#assistant-mcp");
+  if (!await mcp.evaluate(details => details.open)) await mcp.locator("summary").click();
+}
+
+async function pair(panel, url, token = "fixture-token") {
+  await openMcp(panel);
   await panel.getByLabel("Companion-Adresse").fill(url);
-  await panel.getByLabel("Kopplungstoken").fill("fixture-token");
+  await panel.getByLabel("Kopplungstoken").fill(token);
   await panel.getByRole("button", { name: "Koppeln", exact: true }).click();
   await panel.locator("#assistant-connection").getByText(/Gekoppelt mit/).waitFor();
 }
@@ -125,8 +144,8 @@ test("pairing alone shares no API key; only the local apply button submits the r
   const { page, panel, commands, requests, companion } = await openPanel(context);
   assert.deepEqual(requests, []);
   const inputs = panel.locator('input[type="password"]');
-  assert.equal(await inputs.count(), 2);
-  assert.equal(await panel.locator("#view-assistant input[type=password]").count(), 0);
+  assert.equal(await inputs.count(), 3);
+  assert(await panel.locator("#view-assistant input[type=password]").isVisible());
   await pair(panel, companion);
   commands.push({ id: "r1", name: "dsp_propose_crossover", arguments: { channel: "Out2", pass: "hp", frequency_hz: 120, mode: "lr24" } });
   const review = panel.getByRole("region", { name: "Änderung prüfen" });
@@ -169,7 +188,7 @@ test("pairing alone shares no API key; only the local apply button submits the r
   assert.equal(await panel.locator("canvas").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.applied), [proposal]);
 
-  await panel.getByLabel("OpenAI-API-Schlüssel").fill("fixture-chat-key");
+  await panel.locator("#assistant-key").fill("fixture-chat-key");
   await panel.locator("#assistant-key-save").click();
   await panel.locator("#assistant-key-replace").waitFor();
   assert.equal(await panel.locator("#assistant-key").inputValue(), "");
@@ -193,7 +212,7 @@ test("pairing alone shares no API key; only the local apply button submits the r
   await panel.getByRole("button", { name: "Verbindung trennen" }).click();
   await detached;
   await panel.getByRole("button", { name: "Koppeln", exact: true }).waitFor();
-  assert.deepEqual(await inputs.evaluateAll(nodes => nodes.map(node => node.value)), ["", ""]);
+  assert.deepEqual(await inputs.evaluateAll(nodes => nodes.map(node => node.value)), ["", "", ""]);
   assert(!await panel.getByText("<b>123 Hz</b>", { exact: true }).isVisible());
   assert(!await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)].some(value => value.includes("fixture-"))));
   assert(requests.some(item => item.endpoint === "/v1/detach" && item.payload.session === "test-session"));
@@ -201,6 +220,7 @@ test("pairing alone shares no API key; only the local apply button submits the r
 
 test("credential entry requires a trusted console and pairing rejects insecure or credential-bearing destinations", async context => {
   const { panel, requests } = await openPanel(context);
+  await openMcp(panel);
   for (const url of ["http://192.168.0.1:17840", "https://user@companion.test", "https://companion.test/?key=secret"]) {
     await panel.getByLabel("Companion-Adresse").fill(url);
     await panel.getByLabel("Kopplungstoken").fill("fixture-token");
@@ -209,8 +229,10 @@ test("credential entry requires a trusted console and pairing rejects insecure o
   }
   assert.deepEqual(requests, []);
   const insecure = await openPanel(context, "http://lan-console.test/?lang=en");
+  await openMcp(insecure.panel);
   assert(await insecure.panel.getByLabel("Pairing token").isDisabled());
-  assert(await insecure.panel.getByLabel("OpenAI API key", { exact: true }).isDisabled());
+  assert(await insecure.panel.locator("#assistant-key").isDisabled());
+  assert(await insecure.panel.locator("#assistant-direct-key").isDisabled());
   assert(await insecure.panel.getByRole("button", { name: "Pair", exact: true }).isDisabled());
   assert.match(await insecure.panel.innerText(), /HTTPS/);
 });
@@ -218,7 +240,7 @@ test("credential entry requires a trusted console and pairing rejects insecure o
 test("a failed tool returns an error and losing the companion lease clears pending approval and credentials", async context => {
   const { page, panel, commands, requests, companion, rejectPoll } = await openPanel(context);
   await pair(panel, companion);
-  await panel.getByLabel("OpenAI-API-Schlüssel").fill("fixture-chat-key");
+  await panel.locator("#assistant-key").fill("fixture-chat-key");
   commands.push({ id: "r2", name: "bogus", arguments: {} },
     { id: "r3", name: "dsp_propose_crossover", arguments: {} });
   await panel.getByRole("region", { name: "Änderung prüfen" }).waitFor();
@@ -227,7 +249,7 @@ test("a failed tool returns an error and losing the companion lease clears pendi
   rejectPoll();
   await panel.getByRole("button", { name: "Koppeln", exact: true }).waitFor();
   assert(!await panel.getByRole("region", { name: "Änderung prüfen" }).isVisible());
-  assert.deepEqual(await panel.locator('input[type="password"]').evaluateAll(nodes => nodes.map(node => node.value)), ["", ""]);
+  assert.deepEqual(await panel.locator('input[type="password"]').evaluateAll(nodes => nodes.map(node => node.value)), ["", "", ""]);
   assert.equal(await page.evaluate(() => window.applied.length), 0);
 });
 
@@ -298,7 +320,7 @@ test("with no OS key store a user can set and remove a session key and still use
   await pair(panel, companion);
   await panel.locator("#assistant-key").waitFor();
   assert(await setup.isVisible());
-  assert.match(await panel.locator("#assistant-chat-hint").innerText(), /MCP.*Schlüssel/i);
+  assert(await panel.locator("#assistant-direct-key").isVisible());
   assert.equal(await panel.locator("#assistant-remember").isVisible(), false);
   await panel.locator("#assistant-key").fill("fixture-session");
   await panel.locator("#assistant-key-save").click();
@@ -332,7 +354,7 @@ test("key updates cannot be submitted twice or re-enable a detached console", as
   await page.locator("#assistant-pair").waitFor();
   assert.equal(requests.filter(item => item.payload.action === "set").length, 1);
   assert.equal(await panel.locator("#assistant-chat").isVisible(), false);
-  assert(await panel.locator("#assistant-key").isDisabled());
+  assert(await panel.locator("#assistant-key").isEnabled());
 });
 
 test("pairing reads credential availability before enabling the OpenAI conversation", async context => {
@@ -436,4 +458,219 @@ test("a manual status check recovers from failure and updates storage availabili
     Array(3).fill({ session: "test-session", action: "status" }));
   await panel.locator("#assistant-disconnect").click();
   assert.equal(await refresh.isVisible(), false);
+});
+
+const textReply = text => ({ status: "completed", output: [
+  { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
+] });
+const toolReply = (...names) => ({ status: "completed", output: names.map((name, index) => ({
+  type: "function_call", name, call_id: "call_" + index,
+  arguments: JSON.stringify(name === "dsp_propose_crossover" ?
+    { channel: "Out2", pass: "hp", frequency_hz: 120, mode: "lr24" } : {}),
+})) });
+
+test("inline direct chat reads the selected DSP, proposes a crossover and checks for stale settings on apply", async context => {
+  const responses = [
+    toolReply("dsp_status", "dsp_read_crossovers", "dsp_propose_crossover"), textReply("<b>Erster Vorschlag</b>"),
+    toolReply("dsp_propose_crossover"), textReply("Zweiter Vorschlag"),
+  ];
+  const { panel, page, requests } = await openPanel(context, "https://console.test/?host=desktop&lang=de", {
+    fullConsole: true, openai: () => responses.shift(),
+  });
+  await panel.locator("#nav-assistant").click();
+  const field = panel.locator("#assistant-direct-key");
+  assert(await field.isVisible(), "the tab offers a key before opening device settings");
+  assert.equal(await panel.locator("#assistant-chat-hint").textContent(), "");
+  await field.fill("fixture-direct");
+  await panel.locator("#assistant-direct-save").click();
+  await panel.locator("#assistant-message").waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.deepEqual(requests, [], "a key alone does not make any external request");
+  const send = panel.locator("#assistant-send"), message = panel.locator("#assistant-message");
+  await message.fill("Prüfe den Ausgang fixture-direct");
+  await send.click();
+  await panel.getByText("<b>Erster Vorschlag</b>", { exact: true }).waitFor();
+  assert.equal(await panel.locator("#assistant-messages b").count(), 0);
+  assert(!JSON.stringify(requests.map(r => r.payload)).includes("fixture-direct"));
+  assert(!await panel.locator("#assistant-messages").evaluate(el => el.textContent.includes("fixture-direct")));
+  const results = requests[1].payload.input.filter(x => x.type === "function_call_output").map(x => JSON.parse(x.output));
+  assert.deepEqual(results[0].channels, [{ id: "Out2", name: "Sub" }]);
+  assert.equal(results[1].channels[0].link, "independent");
+  assert.equal(results[2].channel, "Out2");
+  const review = panel.locator("#assistant-review");
+  assert(await review.isVisible());
+  assert.deepEqual(await page.evaluate(() => window.deviceWrites), []);
+  await message.fill("Entwurf");
+  await panel.locator("#nav-common").click();
+  await panel.locator("#nav-assistant").click();
+  assert.equal(await message.inputValue(), "Entwurf");
+  assert(await review.isVisible());
+  await page.evaluate(() => { window.deviceVersion = "8"; });
+  await panel.locator("#assistant-apply").click();
+  await panel.locator("#assistant-readback").getByText(/geändert/i).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.deviceWrites), []);
+  await send.click();
+  await panel.getByText("Zweiter Vorschlag", { exact: true }).waitFor();
+  const history = requests[2].payload.input;
+  assert(history.some(x => x.role === "assistant" && x.content === "<b>Erster Vorschlag</b>"));
+  assert(!history.some(x => x.type === "function_call_output"));
+  assert(requests.every(r => r.origin === "https://api.openai.com" && r.token === "Bearer fixture-direct"));
+  await panel.locator("#assistant-apply").click();
+  await review.waitFor({ state: "hidden" });
+  assert.match(await panel.locator("#assistant-readback").innerText(), /119,36 Hz.*LR24/);
+  assert.deepEqual(await page.evaluate(() => window.deviceWrites), [{ op: "crossover",
+    body: { channel: "Out2", value: "hp", arg1: "120", arg2: "lr24", settings_version: "8", readback: "1" } }]);
+  assert(!await page.evaluate(() => [...Object.values(localStorage), ...Object.values(sessionStorage)]
+    .some(value => value.includes("fixture-direct"))));
+});
+
+test("local key controls replace, cancel and remove a credential without contacting a companion", async context => {
+  const { panel, page, requests } = await openPanel(context, undefined, { openai: () => textReply("Hallo") });
+  const key = panel.locator("#assistant-key"), save = panel.locator("#assistant-key-save");
+  await key.fill("fixture-first");
+  await save.click();
+  await panel.locator("#assistant-key-replace").click();
+  await key.fill("fixture-cancel");
+  await panel.locator("#assistant-key-cancel").click();
+  assert.equal(await key.inputValue(), "");
+  await panel.locator("#assistant-key-replace").click();
+  await key.fill("fixture-second");
+  await save.click();
+  assert.deepEqual(requests, []);
+  await panel.locator("#assistant-message").fill("Hallo?");
+  await panel.locator("#assistant-send").click();
+  await panel.getByText("Hallo", {exact:true}).waitFor();
+  assert.equal(requests[0].token, "Bearer fixture-second");
+  await panel.locator("#assistant-key-remove").click();
+  assert.equal(await panel.locator("#assistant-chat").isVisible(), false);
+  assert.equal(await panel.locator("#assistant-messages").innerText(), "");
+  await key.fill("fixture-reload");
+  await save.click();
+  await panel.locator("#assistant-chat").waitFor();
+  await page.reload();
+  await panel.locator("#assistant-direct-key").waitFor();
+  assert.equal(await panel.locator("#assistant-chat").isVisible(), false);
+  assert.equal(requests.length, 1);
+});
+
+test("a local chat keeps its draft, history and proposal when MCP pairs and its lease ends", async context => {
+  const responses = [toolReply("dsp_propose_crossover"), textReply("Lokal geprüft"), textReply("Nach dem Trennen")];
+  const { panel, page, commands, companion, rejectPoll, requests } = await openPanel(context, undefined,
+    { environment: true, openai: () => responses.shift() });
+  await panel.locator("#assistant-direct-key").fill("fixture-private");
+  await panel.locator("#assistant-direct-save").click();
+  await panel.locator("#assistant-message").fill("Erste Frage");
+  await panel.locator("#assistant-send").click();
+  await panel.getByText("Lokal geprüft", { exact: true }).waitFor();
+  await panel.locator("#assistant-message").fill("Entwurf");
+  await pair(panel, companion);
+  commands.push({ id: "collision", name: "dsp_propose_crossover", arguments: {} });
+  await page.waitForResponse(r => r.url().endsWith("/v1/result") && r.request().postDataJSON().id === "collision");
+  assert.equal(requests.find(r => r.endpoint === "/v1/result").payload.error, "proposal_pending");
+  rejectPoll();
+  await panel.locator("#assistant-pair").waitFor();
+  assert(await panel.locator("#assistant-review").isVisible());
+  assert.equal(await panel.locator("#assistant-message").inputValue(), "Entwurf");
+  await panel.locator("#assistant-send").click();
+  await panel.getByText("Nach dem Trennen", { exact: true }).waitFor();
+  const openai = requests.filter(r => r.origin === "https://api.openai.com");
+  assert(openai.at(-1).payload.input.some(x => x.role === "assistant" && x.content === "Lokal geprüft"));
+  assert(!JSON.stringify(requests.filter(r => r.origin === companion)).includes("fixture-private"));
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  assert.equal(await panel.locator("#assistant-messages").innerText(), "");
+  assert.equal(await panel.locator("#assistant-review").isVisible(), false);
+  assert(await panel.locator("#assistant-direct-key").isVisible());
+});
+
+test("device disconnect cancels an in-flight direct chat, ignores its late answer, and permits no second send", async context => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const { panel, page, requests } = await openPanel(context, "https://console.test/?host=desktop&lang=de",
+    { fullConsole: true, async openai() { await wait; return textReply("Verspätet"); } });
+  await panel.locator("#nav-assistant").click();
+  await panel.locator("#assistant-direct-key").fill("fixture-pending");
+  await panel.locator("#assistant-direct-save").click();
+  const query = page.waitForRequest(r => new URL(r.url()).origin === "https://api.openai.com" && r.method() === "POST");
+  await panel.locator("#assistant-message").fill("Erste Frage");
+  await panel.locator("#assistant-send").click();
+  await query;
+  assert(await panel.locator("#assistant-send").isDisabled());
+  await panel.locator("#assistant-message").fill("Weitere Frage");
+  await panel.locator("#assistant-compose").dispatchEvent("submit");
+  await page.locator("#host-connection").dispatchEvent("disconnecting", { cancelable: true });
+  await panel.locator("#assistant-direct-key").waitFor();
+  release();
+  await page.waitForFunction(() => document.querySelector("#assistant-messages").childElementCount === 0);
+  assert.equal(requests.length, 1);
+  assert.equal(await panel.locator("#assistant-message").inputValue(), "");
+  assert.equal(await panel.locator("#assistant-chat").isVisible(), false);
+});
+
+test("a direct proposal cannot supersede an MCP proposal awaiting delivery; removing a local key keeps the MCP review", async context => {
+  const arrived = Promise.withResolvers(), accepted = Promise.withResolvers();
+  const responses = [toolReply("dsp_propose_crossover"), textReply("Erst den offenen Vorschlag prüfen.")];
+  const { panel, page, commands, companion, requests } = await openPanel(context, undefined, {
+    beforeResult() { arrived.resolve(); return accepted.promise; },
+    openai: () => responses.shift(),
+  });
+  await panel.locator("#assistant-direct-key").fill("fixture-local");
+  await panel.locator("#assistant-direct-save").click();
+  await pair(panel, companion);
+  commands.push({ id: "awaiting-delivery", name: "dsp_propose_crossover", arguments: {} });
+  await arrived.promise;
+  await panel.locator("#assistant-message").fill("Weitere Idee?");
+  await panel.locator("#assistant-send").click();
+  await panel.getByText("Erst den offenen Vorschlag prüfen.", {exact:true}).waitFor();
+  const output = requests.filter(r => r.origin === "https://api.openai.com")[1].payload.input.at(-1);
+  assert.match(JSON.parse(output.output).error, /proposal|review/i);
+  assert.equal(await page.evaluate(() => window.called.filter(([name]) => name === "dsp_propose_crossover").length), 1);
+  assert.equal(await panel.locator("#assistant-review").isVisible(), false);
+  accepted.resolve();
+  await panel.locator("#assistant-review").waitFor();
+  await panel.locator("#assistant-key-remove").click();
+  assert(await panel.locator("#assistant-review").isVisible());
+  await panel.locator("#assistant-disconnect").click();
+  assert.equal(await panel.locator("#assistant-review").isVisible(), false);
+  assert.deepEqual(await page.evaluate(() => window.applied), []);
+});
+
+test("a direct turn redacts MCP credentials in chat, tool replay and history through detach and re-pair", async context => {
+  const waiting = Promise.withResolvers(), toolResponse = Promise.withResolvers();
+  const secrets = ["fixture-token", "test-session", "rotated-token", "rotated-session", "fixture-personal"];
+  let rounds = 0;
+  const config = {
+    async openai() {
+      if (++rounds === 1) { waiting.resolve(); return toolResponse.promise; }
+      return textReply(rounds === 2 ? "Antwort " + secrets.join(" ") : "Verlauf geprüft.");
+    },
+  };
+  const { panel, requests, companion } = await openPanel(context, undefined, config);
+  await panel.locator("#assistant-direct-key").fill("fixture-personal");
+  await panel.locator("#assistant-direct-save").click();
+  await pair(panel, companion);
+  const message = panel.locator("#assistant-message"), send = panel.locator("#assistant-send");
+  await message.fill("Frage fixture-token test-session fixture-personal");
+  await send.click();
+  await waiting.promise;
+  await panel.locator("#assistant-disconnect").click();
+  config.session = "rotated-session";
+  await pair(panel, companion, "rotated-token");
+  await panel.locator("#assistant-disconnect").click();
+  const tool = toolReply("dsp_status");
+  tool.output.unshift(...textReply("Werkzeug " + secrets.join(" ")).output);
+  toolResponse.resolve(tool);
+  await panel.locator("#assistant-messages p").filter({hasText:"Antwort"}).waitFor();
+  await message.fill("Noch eine Frage");
+  await send.click();
+  await panel.getByText("Verlauf geprüft.", {exact:true}).waitFor();
+
+  const transcript = await panel.locator("#assistant-messages").innerText();
+  const outgoing = requests.filter(r => r.origin === "https://api.openai.com").map(r => r.payload);
+  assert.equal(outgoing.length, 3);
+  assert.match(transcript, /Frage \[redacted\] \[redacted\] \[redacted\]/);
+  assert(outgoing[2].input.some(x => x.role === "assistant" && x.content.startsWith("Antwort [redacted]")));
+  for (const secret of secrets) {
+    assert(!transcript.includes(secret), "credential appeared in the local transcript");
+    assert(!JSON.stringify(outgoing).includes(secret), "credential left the console in a direct request body");
+  }
 });

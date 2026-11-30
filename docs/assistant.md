@@ -1,8 +1,16 @@
 # DSP408 chat and MCP
 
-The four full consoles share a DSP tool catalogue and an editor that checks changes against the selected device. The optional companion connects one console to OpenAI and to local MCP clients. The standalone MCP mode can also open its own Python DSP connection.
+## Chat with the connected DSP
 
-## Start the companion
+Open **Assistant**, enter your personal **OpenAI API key** and select **Start chat**. The console keeps the direct key in memory for this device session. Use the Electron app, a loopback console on your computer, or an HTTPS console on your phone. **Assistant settings** lets you change the model, replace the key or remove it.
+
+Try “Which outputs does this DSP have?” Then ask “Show me a low-pass at 90 Hz on Out1, Linkwitz-Riley 24 dB/octave.” Check the channel, compare the curves, and select **Apply** or **Discard**. Switching console tabs keeps the conversation and the pending change. **Apply** checks the current device state before writing.
+
+Sending a chat message contacts OpenAI’s Responses API and can incur API usage charges. The console sends your message and the DSP data requested by that turn, requests `store: false`, and sends your key in the authorization header. Keep keys out of chat messages and source files.
+
+## Optional companion for MCP and saved credentials
+
+The companion shares the connected console with external MCP clients. It also supports chat using credentials saved in its OS credential store or explicitly configured by its operator. The standalone MCP mode can open a separate Python DSP connection.
 
 Use the shared UI checkout on the operator’s computer. A public installation can obtain it over GitHub SSH with `git clone git@github.com:DoctorRemoteControl/dsp408-console-ui.git`. Use a revision matching the host’s `console-ui.json`. The service uses the Python 3.11+ standard library. On Windows use the in-memory pairing option below, or run the Unix instructions in WSL with its token in the Linux filesystem.
 
@@ -12,15 +20,11 @@ From the checkout run
 python3 assistant/service.py
 ```
 
-In the connected console open **Assistant → Set up assistant**, or use the gear and find **Assistant** in **Device settings**. Keep the default companion address for a service on the same computer. Copy the token from the private file named by the service into **Pairing token** and select **Pair**. Leave the paired console open while using chat or MCP. One browser tab can be paired at a time.
+Open **Assistant → Assistant settings → External MCP connection** in the connected console. Keep the default companion address for a service on the same computer. Copy the token from the private file named by the service into **Pairing token** and select **Pair**. Leave the paired console open while using chat or MCP. One browser tab can be paired at a time.
 
-For chat, choose a Responses model that supports function calling. Enter an OpenAI API key and select **Use for this session**. The companion keeps the session key in memory until disconnect or expiry. A companion started with `--use-env-key` can use `OPENAI_API_KEY` from its process environment. The settings show which key is active. MCP clients only need the pairing.
+For chat through the companion, configure the key in **Assistant settings** after pairing. A key entered for the paired companion can be kept in memory until disconnect or expiry. A direct session key already in use stays in the console when you pair. Remove that direct key to switch to companion credentials. A companion started with `--use-env-key` can use `OPENAI_API_KEY` from its process environment. The settings show which key is active. MCP clients only need the pairing.
 
 To keep a key across sessions, install the optional credential-store dependencies in the companion’s Python environment with `python -m pip install -r assistant/requirements-keyring.txt`. Start the companion from that environment. Select **Remember on the computer running the companion** before saving the key. This uses the OS credential store of the account running the companion, including when the console is on a phone. If a secure store is unavailable, use a session key. After unlocking the OS store on the companion computer, select **Refresh key status**. You can replace or remove a session or saved key in settings. Change an environment-provided key where the companion is launched.
-
-Choose **Back to assistant** and ask, for example, “Which output is named Sub?” followed by “Set its low-pass to 90 Hz, Linkwitz-Riley 24 dB/octave.” Check the channel, current and proposed filter and curve, then choose **Apply** or **Discard**. Switching console views preserves the conversation and pending proposal for the paired session. If channel labels are ambiguous, identify the physical output.
-
-The companion sends chat messages and requested DSP tool results to OpenAI, keeps chat context in memory and requests `store: false`. Keep secrets out of chat messages, source files, Git configuration and MCP client arguments.
 
 The pairing file defaults to `~/.config/dsp408-assistant/token` (or your XDG configuration directory). The service creates it outside Git with owner-only permissions. It prints the filename. Treat the token as access to the connected console.
 
