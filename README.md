@@ -25,6 +25,22 @@ Export the design as a DSP-compatible TXT file. On a channel with verified uploa
 **Prepare channel transfer** places it in the channel import form. Review the channel and filter
 name there and confirm **Import FIR file** to write it.
 
+## Multiple DSPs
+
+On a host that supports parallel devices, connect the first DSP and use
+**Add another DSP** or the host's device registry. When two or more devices
+are listed, the overview shows each connection and the highest current input
+and output level. A click on a device opens its individual settings.
+If metering fails for one DSP, the other devices keep updating.
+
+A multi-device adapter provides `listDevices()`, `selectDevice(id)` and
+`readDeviceMeters(id, {signal})`. List entries carry a stable ID, display
+label, transport and connection state. The selected device's description
+provides `deviceId` and an opaque `identity`. The console passes both with
+detail requests. The host checks the binding before a write. Device selection
+only switches the editor and the assistant to the indicated device. Other
+connections stay open.
+
 ## Chat and MCP
 
 Open **Assistant**, enter an OpenAI API key and select **Start chat**. The console can read the selected device and show proposed crossover changes for local review. **Assistant settings → External MCP connection** lets you pair the optional companion with external MCP clients or use credentials on the companion computer. [Setup, key handling and tools](docs/assistant.md)
