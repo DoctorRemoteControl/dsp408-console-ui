@@ -56,8 +56,8 @@ test("two identical firmware devices show independent levels and a guarded selec
   await sub.getByText(/-9[.,]0 dB/).waitFor();
   await page.evaluate(() => { window.subLevel = -8; });
   await sub.getByText(/-8[.,]0 dB/).waitFor();
-  await page.evaluate(() => { window.failMonitor = true; window.finishMonitor(); });
   await monitor.getByText(/Meters unavailable/).waitFor();
+  await page.evaluate(() => { window.failMonitor = true; window.finishMonitor(); });
   await monitor.getByRole("button", {name:"Monitor",exact:true}).click();
   await page.waitForFunction(() => document.querySelector("main").inert && typeof window.finishSelection === "function");
   await page.evaluate(() => window.finishSelection());

@@ -69,9 +69,22 @@ export function mountDeviceOverview(panel, adapter, selected, select, transportL
   }
 
   async function readMeter(device, row, signal) {
-    let data;
-    try { data = await adapter.readDeviceMeters(device.id, { signal }); }
-    catch { /* An unavailable device does not alter the other readings. */ }
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 3500);
+    const requestSignal = AbortSignal.any([signal, deadline.signal]);
+    let cancel, data;
+    try {
+      const unavailable = new Promise(resolve => {
+        cancel = () => resolve(null);
+        requestSignal.addEventListener("abort", cancel, { once: true });
+      });
+      data = await Promise.race([adapter.readDeviceMeters(device.id, { signal: requestSignal }), unavailable]);
+    } catch {
+      // An unavailable device does not alter the other readings.
+    } finally {
+      clearTimeout(timer);
+      requestSignal.removeEventListener("abort", cancel);
+    }
     if (signal.aborted || rows.get(device.id) !== row || row.device?.connected !== true) return;
     const fresh = data?.meter_fresh !== false && Array.isArray(data?.channels);
     const channels = fresh ? data.channels : [];
@@ -102,8 +115,10 @@ export function mountDeviceOverview(panel, adapter, selected, select, transportL
       }
       overview.hidden = devices.length < 2;
       for (const device of devices) {
-        const row = render(device);
+        const row = rows.get(device.id) ?? addRow(device.id);
+        if (row.device?.connected && !device.connected) row.meters.forEach(meter => renderMeter(meter, []));
         row.device = device;
+        render(device);
         if (!device.connected || overview.hidden || row.sampling === signal) continue;
         row.sampling = signal;
         void readMeter(device, row, signal).finally(() => {
