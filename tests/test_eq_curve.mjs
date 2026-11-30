@@ -60,3 +60,13 @@ test("adds phase without wrapping and ignores bypassed filters", () => {
   db(eqResponse([band("low-shelf"), band("low-shelf", { gain_db: -6 })], 700, 0, "phase")[0], 0);
   db(eqResponse([band("high-shelf"), band("high-shelf", { gain_db: -6 })], 1400, 0, "phase")[0], 0);
 });
+
+test("a bypassed channel has unity gain and zero phase while its selected filter remains available for preview", () => {
+  const active = [band("hp6")];
+  const [gain, previewGain] = eqResponse(active, 1000, 0, "magnitude", false, true);
+  db(gain, 0);
+  db(previewGain, -3.0103);
+  const [phase, previewPhase] = eqResponse(active, 1000, 0, "phase", false, true);
+  db(phase, 0);
+  db(previewPhase, 45);
+});

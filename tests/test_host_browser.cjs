@@ -21,14 +21,15 @@ test("standalone hosts select their device, show its physical channels and use t
       level_db:-19,clip:false,limiter_active:false}));
     return {
       describe:async()=>({connected:sessionStorage.on==='1',label:'Test DSP',inputs,outputs,transports:['usb'],
-        reads:['status','meters','capabilities','peq-json'],bandCounts:{Out4:7},writes:[]}),
+        reads:['status','meters','capabilities'],bandCounts:{Out4:7},writes:[]}),
       listTargets:async()=>[{id:'hid-1',label:'Test USB'}],
       connect:async target=>{if(target.id!=='hid-1')throw Error('wrong device');sessionStorage.on='1'},
       disconnect:async()=>{sessionStorage.on='0'},
       request:async(op,{query})=>{
-        if(op==='capabilities')return {firmware,write_channels:{'--set-gain':[],'--set-mute':[]}};
+        if(op==='capabilities')return {firmware,reads:['status','meters','capabilities','peq-json'],
+          readChannels:{'peq-json':['Out4']},write_channels:{'--set-gain':[],'--set-mute':[]}};
         if(op==='status'||op==='meters')return {firmware,channels};
-        if(op==='peq-json')return {firmware,channel:query.channel,bands:Array.from({length:7},(_,i)=>({
+        if(op==='peq-json')return {firmware,channel:query.channel,global_bypass:true,bands:Array.from({length:7},(_,i)=>({
           band:i+1,frequency_hz:100*(i+1),q:1,gain_db:i===1?5:0,type:'peak',bypass:false}))};
         throw Error('unexpected read: '+op);
       }
@@ -44,16 +45,22 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.goto("http://console.test/?host=desktop&lang=de");
   await page.locator("#host-connect").click();
   await page.waitForFunction(()=>document.querySelectorAll(".channel-led").length===6);
+  await page.locator("#nav-delay").waitFor();
+  assert.deepEqual(await page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id)),
+    ["nav-overview","nav-delay"]);
   assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge"]);
   await selectChannel(page, "Out4");
   assert.equal(await page.locator("[data-channel-tab]:visible").count(), 4);
   await page.locator("#nav-eq").click();
   assert.equal(await page.locator('[data-channel-tab][aria-current="page"]').innerText(), "Out4");
   await page.locator(".eq-point").first().waitFor();
+  await page.getByText("Kanal-PEQ im Bypass",{exact:true}).waitFor();
+  assert.match(await page.locator(".eq-bypass-state").innerText(), /Ein/);
   assert.equal(await page.locator(".eq-point").count(), 7);
   assert(await page.locator(".eq-editor input").first().isDisabled());
   await selectChannel(page, "InB");
   assert.equal(await page.locator("[data-channel-tab]:visible").count(), 2);
+  assert.equal(await page.locator("#nav-eq").isVisible(), false);
   await page.locator("#nav-outputs").click();
   await page.locator('#nav-eq[aria-current="page"]').waitFor();
   await page.locator('[data-channel-tab="Out4"][aria-current="page"]').waitFor();
@@ -189,6 +196,8 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   page.once("dialog", dialog => dialog.accept());
   await page.locator("#open-presets").click();
   await page.locator("#view-presets").waitFor();
+  assert.equal(await page.locator(".view-tabs button[aria-current]").count(),0);
+  assert.equal(await page.locator(".context-tabs:visible,#channel-tools:visible").count(),0);
   await page.getByRole("button",{name:"Read preset list"}).click();
   await page.waitForFunction(()=>document.querySelector("#presets-panel select")?.options.length===2);
   await page.locator("#host-connection summary").click();
@@ -260,8 +269,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   await page.locator("#channel-limiter").waitFor();
   await page.locator("#nav-common").click();
   await page.locator('#nav-limiter[aria-current="page"]').waitFor();
-  await page.locator("#nav-geq").click();
-  await page.getByText("Diese Firmware hat keinen Eingangs-GEQ.").waitFor();
+  assert.equal(await page.locator("#nav-geq").isVisible(), false);
   await page.locator("#nav-inputs").click();
   const toolbar = page.locator(".processor-tabs");
   const compressor = toolbar.getByRole("button", { name: "Kompressor", exact: true });
@@ -307,7 +315,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
     window.writes = [];
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
-        target:{transport:'registered', id:'test'}, reads:['matrix-json','crossovers-json','links-json','fir-mode-json','fir-json','presets-json']}),
+        target:{transport:'registered', id:'test'}, reads:['matrix-json','crossovers-json','links-json','fir-mode-json','fir-json','presets-json','clip']}),
       listTargets:() => [{id:'test',label:'USB'}],
       request:(op, {method,body,query}) => {
         if (method==='POST') {
@@ -321,6 +329,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
         }
         const snapshot = {firmware, settings_version:String(revision)};
         if (op==='status'||op==='meters') return {...snapshot, channels};
+        if (op==='clip') return {text:'Out1 clip 0\\n'};
         if (op==='capabilities') return {firmware, write_channels:{'--set-gain':[], '--set-mute':[],
           '--set-crossover':['Out1'], '--set-fir-mode':['Out1'], '--set-fir-generator':[]}};
         if (op==='links-json') return {...snapshot, inputs:inputs.map(link), outputs:outputs.map(link)};

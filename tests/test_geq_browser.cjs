@@ -58,7 +58,9 @@ test("GEQ selects physical inputs in Common and follows the channel tabs in Inpu
   assert.equal(await page.locator("#nav-channel-geq").isVisible(), false);
 
   await page.goto("http://console.test/?host=desktop&lang=de&fir=1");
-  await page.locator("#nav-geq").click();
-  await controls.getByText("Diese Firmware hat keinen Eingangs-GEQ.").waitFor();
+  await page.locator("#nav-overview").waitFor();
+  assert.equal(await page.locator("#nav-geq").isVisible(), false);
+  await page.locator("#nav-inputs").click();
+  assert.equal(await page.locator("#nav-channel-geq").isVisible(), false);
   assert.deepEqual(await page.evaluate(() => window.geqReads), []);
 });
