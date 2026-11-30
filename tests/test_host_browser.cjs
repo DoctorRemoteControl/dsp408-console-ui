@@ -342,7 +342,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
     const link = channel => ({channel, state:'independent', owner:null, members:[]});
     const crossover = channel => ({channel, hp:{frequency_hz:channel==='Out1'?highPass:100, mode:'lr24'},
       lp:{frequency_hz:3000, mode:'lr24', writable:false}});
-    window.writes = [];
+    window.writes = []; window.linkReads = 0;
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
         target:{transport:'registered', id:'test'}, reads:['matrix-json','crossovers-json','links-json','fir-mode-json','fir-json','presets-json','clip']}),
@@ -352,7 +352,7 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
           if (body.channel!=='Out1'||body.settings_version!==String(revision)) throw Error('Outdated write');
           window.writes.push(body);
           if (op==='fir-mode') modes[body.channel] = body.value;
-          else if (op==='crossover' && body.value==='hp') highPass = Number(body.arg1);
+          else if (op==='crossover' && body.value==='hp') highPass = body.arg1==='220' ? 217.64 : Number(body.arg1);
           else throw Error('Unexpected write');
           revision++;
           return {ok:true,outcome:'verified', ...(op==='crossover' ? {readback:crossover(body.channel)} : {})};
@@ -362,9 +362,16 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
         if (op==='clip') return {text:'Out1 clip 0\\n'};
         if (op==='capabilities') return {firmware, write_channels:{'--set-gain':[], '--set-mute':[],
           '--set-crossover':['Out1'], '--set-fir-mode':['Out1'], '--set-fir-generator':[]}};
-        if (op==='links-json') return {...snapshot, inputs:inputs.map(link), outputs:outputs.map(link)};
-        if (op==='crossovers-json') return {...snapshot, outputs:outputs.map(crossover)};
-        if (op==='fir-mode-json') return {...snapshot, channel:query.channel, mode:modes[query.channel]};
+        if (op==='links-json') { window.linkReads++; return {...snapshot, inputs:inputs.map(link), outputs:outputs.map(link)}; }
+        if (op==='crossovers-json') {
+          const rows=outputs.map(link);
+          if (location.search.includes('ambiguous')) rows.push({channel:'Out1',state:'linked',owner:'Out1',members:outputs});
+          return {...snapshot, outputs:outputs.map(crossover), output_links:rows};
+        }
+        if (op==='fir-mode-json') {
+          if (location.search.includes('missingmode') && query.channel==='Out1') throw Error('Unavailable signal path');
+          return {...snapshot, channel:query.channel, mode:modes[query.channel]};
+        }
         if (op==='fir-json') return {...snapshot, outputs:outputs.map(channel => ({channel, type:'lowpass',
           window:'hamming', hp_hz:100, lp_hz:3000, taps:512}))};
         throw Error('Unexpected read: '+op);
@@ -444,7 +451,8 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await output.getByRole("button", { name: "Hochpass übernehmen" }).click();
   await output.getByText("Änderung bestätigt", { exact: true }).waitFor();
-  assert.equal(await frequency.inputValue(), "220");
+  assert.equal(await frequency.inputValue(), "217.64");
+  assert.equal(await page.evaluate(() => window.linkReads), 0, "use the link membership reviewed with the filters");
   await handle.waitFor();
   const generatorToggle = output.getByRole("button", { name: "FIR-Generator", exact: true });
   await generatorToggle.click();
@@ -474,6 +482,33 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await page.locator('[data-channel-tab="Out2"][aria-current="page"]').waitFor();
   await page.locator("#nav-crossover").click();
   await second.waitFor();
+
+  await page.goto("http://crossover.test/?host=desktop&lang=en");
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-outputs").click();
+  await page.locator("#nav-crossover").click();
+  const first = page.locator("#crossover-editor-Out1");
+  await first.getByLabel("Cutoff (Hz)").fill("120");
+  await first.getByRole("button", {name:"Apply high-pass"}).click();
+  await first.getByText(/The response did not confirm the requested crossover/).waitFor();
+  assert.equal(await page.evaluate(() => window.writes.length), 1);
+
+  await page.goto("http://crossover.test/?host=desktop&lang=en&ambiguous");
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-outputs").click();
+  await page.locator("#nav-crossover").click();
+  await first.getByText(/Channel link unknown/).waitFor();
+  assert.equal(await first.getByRole("button", {name:"Apply high-pass"}).count(), 0);
+
+  await page.goto("http://crossover.test/?host=desktop&lang=en&missingmode");
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-outputs").click();
+  await page.locator("#nav-crossover").click();
+  await first.getByText(/Unavailable signal path/).waitFor();
+  const editable = first.getByLabel("Cutoff (Hz)");
+  if (await editable.isEnabled()) await editable.fill("120");
+  assert.equal(await first.getByRole("button", {name:"Apply high-pass"}).isDisabled(), true);
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
 });
 
 test("a link-only C50 session can return from device settings and keeps the read-only login path", async context => {

@@ -110,23 +110,31 @@ test("the C50 reads its cached directory without borrowing a live session for th
   page.setDefaultTimeout(2400);
   const ids = ["InA","InB","InC","InD",...Array.from({length:8},(_,i)=>"Out"+(i+1))];
   const channels = ids.map(id=>({id,name:id,muted:false,gain_db:0,delay_ms:0,phase:"normal"}));
-  const firmware = "FIR408 V0113P", recorded_at = "2026-01-01T12:00:00Z";
+  const firmware = "FIR408 V0113P";
+  let recorded_at = "2026-01-01T12:00:00Z", revision = "4", afterWrite = false;
   const state = {firmware,channels,preset_name:"House"};
   const dirs = Array.from({length:19},(_,i)=>({slot:"U"+String(i+1).padStart(2,"0"),name:i<2?"House":""}));
   const ops = [];
-  await page.route("http://c50.test/**", async route => {
+  await page.route(/^https?:\/\/c50\.test[:/]/, async route => {
     const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
     if (file.includes("cgi-bin")) {
       const op = file.split("/").pop();
       ops.push([op,route.request().method()]);
-      const payload = op === "cached-status" ? {state:"ready",status:state,recorded_at,settings_version:"4"} :
-        op === "presets-json" ? {firmware,active_name:"House",slots:dirs} :
+      if (op === "preset-recall" && route.request().method() === "POST") {
+        revision = "6";
+        recorded_at = "2026-01-01T12:00:02Z";
+        afterWrite = true;
+        return route.fulfill({json:{ok:true}});
+      }
+      const payload = op === "cached-status" ? {state:"ready",status:state,recorded_at,settings_version:revision} :
+        op === "capabilities" ? {firmware,preset_write:true,write_channels:{"--set-mute":[],"--set-gain":[]}} :
+        op === "presets-json" ? {firmware,active_name:"House",slots:dirs,...(afterWrite ? {active_slot:"U02"} : {})} :
         op === "active-preset-slot" ? {firmware,slot:"U02"} : {};
       return route.fulfill({json:payload});
     }
     if (file==="initial-status.json") return route.fulfill({json:{...state,recorded_at}});
     let body = await fs.readFile(path.join(__dirname, "../web", file));
-    if (file==="index.html") body = body.toString().replace("<body>",'<body data-live-console="true" data-live-metering="true">');
+    if (file==="index.html") body = body.toString().replace("<body>",'<body data-live-console="true" data-live-metering="true" data-live-edit-port="8443">');
     return route.fulfill({body,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
   });
   await page.goto("http://c50.test/?lang=en");
@@ -144,6 +152,16 @@ test("the C50 reads its cached directory without borrowing a live session for th
   assert.equal(await panel.locator('[data-slot=U02]').getAttribute("data-active"),"true");
   assert.equal(await panel.getByRole("button",{name:"Load preset"}).isVisible(),false);
   assert.equal(ops.filter(([,method])=>method!=="GET").length,0);
+
+  await page.goto("https://c50.test:8443/?lang=en");
+  await page.locator("#open-presets").click();
+  await panel.locator('[data-slot=U01]').click();
+  page.once("dialog", dialog => dialog.accept());
+  await panel.getByRole("button",{name:"Load preset"}).click();
+  await panel.locator('[data-slot=U02][data-active=true]').waitFor();
+  await panel.getByText("Write confirmed · DSP settings changed again · Showing current values").waitFor();
+  assert.equal(await panel.locator('[data-slot=U01]').getAttribute("data-active"), "false");
+  assert.equal(ops.filter(([op])=>op==="preset-recall").length, 1);
 });
 
 test("Mini refresh freezes the old controls and restores the selected slot and draft after success or failure", async t => {
@@ -219,7 +237,13 @@ test("standalone Mini refresh retains an editable draft across a failed read and
         if(window.delayRead)await new Promise((resolve,reject)=>{window.finishRead=ok=>{window.finishRead=null;ok?resolve():reject(Error("Read interrupted"));};});
         return {firmware,active_slot,active_name,slots,simulation_revision};
       }
-      if(op==="channel-status")return {firmware,preset_name:active_name};
+      if(op==="channel-status"){
+        const channels=["InA","InB","InC","InD","Out1","Out2","Out3","Out4"].map(id=>({
+          id,name:id==="InA"?"Main":"",muted:false,phase:"normal",
+          gain_db:id==="Out1"?null:-20,delay_ms:id.startsWith("In")||id==="Out2"?null:3,
+        }));
+        return {firmware,preset_name:active_name,channels};
+      }
       throw Error(op);
     },async (op,body)=>{
       if(op!=="store"||body.revision!==simulation_revision)throw Error("Stale selection");
@@ -267,4 +291,13 @@ test("standalone Mini refresh retains an editable draft across a failed read and
   await page.locator("#mini-open").click();
   await page.waitForFunction(()=>document.querySelector("#mini-preset-slot")?.value==="U02");
   assert.equal(await name.inputValue(),"");
+
+  await page.locator("#mini-topic").selectOption("channels");
+  const channelRows = page.locator("#mini-values tbody tr");
+  await channelRows.filter({has:page.getByRole("rowheader", {name:"InA", exact:true})}).waitFor();
+  assert.equal(await channelRows.count(), 8);
+  const values = id => channelRows.filter({has:page.getByRole("rowheader", {name:id, exact:true})}).locator("td").allTextContents();
+  assert.deepEqual(await values("InA"), ["Main","-20","—","0°","Off"]);
+  assert.deepEqual(await values("Out1"), ["","Unknown","3","0°","Off"]);
+  assert.deepEqual(await values("Out2"), ["","-20","Unknown","0°","Off"]);
 });

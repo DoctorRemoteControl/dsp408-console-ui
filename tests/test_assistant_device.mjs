@@ -95,6 +95,25 @@ test("the local proposal keeps reviewed values, writes once through the host and
   assert.deepEqual(state.writes, [{ op: "crossover", channel: "Out1", version: "21", values: ["hp", 120, "lr24"] }]);
 });
 
+test("an echoed off-grid cutoff is not the verified DSP selector", async () => {
+  const { device, state } = fixture();
+  state.actual = { frequency_hz: args.frequency_hz, mode: args.mode };
+  const proposal = await device.call("dsp_propose_crossover", args);
+  await assert.rejects(device.apply(proposal), error => {
+    assert.deepEqual(error.actual, state.actual);
+    return true;
+  });
+  assert.equal(state.writes.length, 1);
+});
+
+test("missing and intentionally blank channel names remain distinguishable", async () => {
+  const { device, state } = fixture();
+  for (const name of [null, ""]) {
+    state.channel.name = name;
+    assert.deepEqual((await device.call("dsp_status", {})).channels, [{ id: "Out1", name }]);
+  }
+});
+
 test("accepts only the latest exact proposal from this device", async () => {
   const { device, state } = fixture();
   const old = await device.call("dsp_propose_crossover", args);
