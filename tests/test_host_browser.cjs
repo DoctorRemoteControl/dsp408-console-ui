@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { swipe } = require("./touch-swipe.js");
 
 async function selectChannel(page, id) {
   await page.locator(id.startsWith("In") ? "#nav-inputs" : "#nav-outputs").click();
@@ -411,10 +412,25 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await plot.waitFor();
   const confirmedCurve = await plot.evaluate(canvas => canvas.toDataURL());
   const handle = output.getByRole("button", { name: /Hochpass-Grenzfrequenz/ });
+  const original = await frequency.inputValue();
+  await page.setViewportSize({ width: 375, height: 640 });
+  await handle.evaluate(node => node.scrollIntoView({ block: "center" }));
+  const touchBox = await handle.boundingBox();
+  const touchGrip = { x: touchBox.x + touchBox.width / 2, y: touchBox.y + touchBox.height / 2 };
+  assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset.pass, touchGrip), "hp");
+  const initialScroll = await page.evaluate(() => scrollY);
+  await swipe(page, touchGrip, 2, -100);
+  await page.waitForFunction(start => scrollY > start + 35, initialScroll, { timeout: 1500 });
+  assert.equal(await frequency.inputValue(), original, "vertical touch scroll preserves the cutoff");
+  await handle.evaluate(node => node.scrollIntoView({ block: "center" }));
+  const shifted = await handle.boundingBox();
+  await swipe(page, { x: shifted.x + shifted.width / 2, y: shifted.y + shifted.height / 2 }, 30, 0);
+  assert.ok(Number(await frequency.inputValue()) > Number(original), "horizontal touch still adjusts the cutoff");
+  await frequency.fill(original);
+  await page.setViewportSize({ width: 844, height: 390 });
   await handle.scrollIntoViewIfNeeded();
   const point = await handle.boundingBox();
   const grip = { x:point.x + point.width * 0.75, y:point.y + point.height / 2 };
-  const original = await frequency.inputValue();
   await page.mouse.move(grip.x, grip.y);
   await page.mouse.down();
   await page.mouse.move(grip.x, grip.y + 8, { steps: 3 });

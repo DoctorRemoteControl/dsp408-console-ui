@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { swipe } = require("./touch-swipe.js");
 
 test("a hosted preset directory loads on entry and keeps active, selected and empty slots distinct", async t => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
@@ -106,7 +107,7 @@ test("a hosted preset directory loads on entry and keeps active, selected and em
 test("the C50 reads its cached directory without borrowing a live session for the active slot", async t => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 390, height: 570 }, hasTouch: true, isMobile: true });
   page.setDefaultTimeout(2400);
   const ids = ["InA","InB","InC","InD",...Array.from({length:8},(_,i)=>"Out"+(i+1))];
   const channels = ids.map(id=>({id,name:id,muted:false,gain_db:0,delay_ms:0,phase:"normal"}));
@@ -142,6 +143,17 @@ test("the C50 reads its cached directory without borrowing a live session for th
   const panel = page.locator("#presets-panel");
   await panel.locator('[data-slot=U19]').waitFor();
   assert.equal(await panel.locator(".preset-slot").count(),20);
+  const list = panel.locator(".preset-list-scroll");
+  await list.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    window.scrollBy(0, node.getBoundingClientRect().top - 285);
+  });
+  const { x, y, width, height } = await list.boundingBox();
+  const point = { x: x + width / 2, y: y + height / 2 };
+  assert(await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest(".preset-list-scroll")), point));
+  const listEnd = await page.evaluate(() => scrollY);
+  await swipe(page, point, 0, -100);
+  await page.waitForFunction(start => scrollY > start + 35, listEnd, { timeout: 1500 });
   assert.equal(await panel.locator('.preset-slot[data-active=true]').count(),0);
   assert.equal(await panel.locator('[data-slot=U01]').getAttribute("data-availability"),"unknown");
   assert.equal(ops.filter(([op])=>op==="active-preset-slot").length,0);

@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
+const { swipe } = require("./touch-swipe.js");
 
 async function openEditor(browser, options, inline = false) {
   const page = await browser.newPage(options);
@@ -44,7 +45,8 @@ async function openEditor(browser, options, inline = false) {
             channel: "Out1", count: bands.length, specs: filterFields,
             readBands: () => { window.reads++; return {bands: [...bands], settingsVersion: String(100 + window.writes)}; },
             mount: ${inline} ? document.querySelector("#mount") : undefined,
-            canEdit: () => true, isCurrent: () => true, onStatusUpdate: () => () => { window.cleanups++; },
+            canEdit: () => !window.readOnly, isCurrent: () => true,
+            onStatusUpdate: callback => { window.syncEqStatus = callback; return () => { window.cleanups++; }; },
           });
       </script>` });
   });
@@ -118,6 +120,34 @@ test("a mouse-operated landscape window keeps both PEQ panels visible", async co
   assert.equal(await page.locator(".eq-page-switch").isVisible(), false);
   assert.equal(await page.locator(".eq-editor-plot").isVisible(), true);
   assert.equal(await page.locator(".eq-editor-controls").isVisible(), true);
+});
+
+test("the portrait page scrolls when a swipe starts on the inline PEQ plot", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, { viewport: { width: 390, height: 640 }, hasTouch: true, isMobile: true }, true);
+  const canvas = page.locator(".eq-inline canvas");
+  await canvas.waitFor();
+  const { x, y, width, height } = await canvas.boundingBox();
+  const point = { x: x + width / 2, y: y + height - 12 };
+  assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point), "CANVAS");
+  assert(await page.evaluate(() => document.scrollingElement.scrollHeight > innerHeight + 80));
+  await swipe(page, point, 0, -100);
+  await page.waitForFunction(() => window.scrollY > 40, null, { timeout: 1500 });
+  assert.equal(await page.evaluate(() => writes), 0);
+});
+
+test("a read-only PEQ point also lets a vertical swipe scroll the page", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, { viewport: { width: 390, height: 640 }, hasTouch: true, isMobile: true }, true);
+  await page.evaluate(() => { window.readOnly = true; window.syncEqStatus(); });
+  const { x, y, width, height } = await page.locator('.eq-point[data-eq-band="6"]').boundingBox();
+  const point = { x: x + width / 2, y: y + height / 2 };
+  assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset.eqBand, point), "6");
+  await swipe(page, point, 0, -100);
+  await page.waitForFunction(() => window.scrollY > 40, null, { timeout: 1500 });
+  assert.equal(await page.evaluate(() => writes), 0);
 });
 
 test("desktop EQ shows the selected bypassed filter shape and retains the active response", async context => {
