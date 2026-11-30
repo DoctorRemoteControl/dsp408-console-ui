@@ -301,3 +301,141 @@ test("standalone Mini refresh retains an editable draft across a failed read and
   assert.deepEqual(await values("Out1"), ["","Unknown","3","0°","Off"]);
   assert.deepEqual(await values("Out2"), ["","-20","Unknown","0°","Off"]);
 });
+
+test("a live Mini on USB saves and loads from the shared preset directory", async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3000);
+  const adapter = `export function createHost() {
+    const firmware = "4x4MINIPRO V010", inputs = ["InA"], outputs = ["Out1"];
+    const channels = [...inputs,...outputs].map(id => ({id,name:id,muted:false,gain_db:0,delay_ms:0,phase:"normal"}));
+    const slots = Array.from({length:30}, (_,i) => ({slot:"U"+String(i+1).padStart(2,"0"),name:i===0?"Existing":"",available:i===0}));
+    let active_slot = "U01", active_name = "Existing", version = 2;
+    window.commands = [];
+    return {
+      describe:()=>({connected:true,label:"Mini USB",inputs,outputs,transports:[],transport:"usb",
+        reads:["status","mini-links-json","active-preset-slot","presets-json"],
+        writes:["preset-store","preset-recall"]}),
+      request:(op,{method,body})=>{
+        if(op==="status"||op==="meters")return {firmware,channels,preset_name:active_name};
+        if(op==="capabilities")return {firmware,write_channels:{"--set-gain":[],"--set-mute":[]}};
+        if(op==="presets-json")return {firmware,active_slot,active_name,slots,settings_version:String(version)};
+        if(method==="POST"){
+          window.commands.push([op,body]);
+          const row=slots.find(row=>row.slot===body.value);
+          if(op==="preset-store")Object.assign(row,{name:body.arg1,available:true});
+          active_name=row.name;
+          active_slot=row.slot;
+          version++;
+          return {ok:true,outcome:"verified"};
+        }
+        throw Error(op);
+      }
+    };
+  }`;
+  await page.route("http://mini-hardware.test/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = file === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname,"../web",file));
+    await route.fulfill({body,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
+  });
+  page.on("dialog", dialog => dialog.accept());
+  await page.goto("http://mini-hardware.test/?host=desktop&lang=en");
+  await page.locator("#open-presets").click();
+  const panel = page.locator("#presets-panel"), select = panel.getByLabel("Select preset");
+  await select.selectOption("U30");
+  await panel.getByLabel("New preset name").fill("Backup");
+  await panel.getByRole("button",{name:"Save preset"}).click();
+  await panel.getByText("Change confirmed").waitFor();
+  await select.selectOption("U01");
+  await panel.getByRole("button",{name:"Load preset"}).click();
+  await panel.getByText("Change confirmed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.commands), [
+    ["preset-store",{value:"U30",arg1:"Backup",arg2:"",settings_version:"2"}],
+    ["preset-recall",{value:"U01",arg1:"Existing",settings_version:"3"}],
+  ]);
+});
+
+test("standalone Mini live view enables writes only when the USB API advertises them", async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3000);
+  const firmware = "4x4MINI V010";
+  const slots = Array.from({length:30}, (_, i) => ({slot:"U" + String(i + 1).padStart(2, "0"), name:"", available:false}));
+  let active_slot = "F00", active_name = "Default Preset", writesAllowed = false;
+  const posted = [];
+  await page.route("http://mini-usb.test/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "live.html";
+    const op = file.split("/").at(-1);
+    if (file.startsWith("cgi-bin/")) {
+      if (route.request().method() === "POST") {
+        assert.equal(op, "preset-store");
+        const body = Object.fromEntries(new URLSearchParams(route.request().postData()));
+        posted.push(body);
+        const row = slots.find(row => row.slot === body.value);
+        Object.assign(row, {name:body.arg1, available:true});
+        active_slot = body.value;
+        active_name = body.arg1;
+        return route.fulfill({json:{ok:true}});
+      }
+      const data = op === "capabilities" ? {firmware,preset_write:writesAllowed} :
+        op === "presets-json" ? {firmware,active_name,active_slot,slots} :
+        op === "channel-status" ? {firmware,preset_name:active_name} : {firmware,channels:[]};
+      return route.fulfill({json:data});
+    }
+    const body = file === "live.js" ? `
+      import { createMiniSettings } from "./mini-settings.js";
+      const prefix = "./cgi-bin/dsp/v1/";
+      const show = createMiniSettings(op => fetch(prefix + op).then(r => r.json()), undefined,
+        (op, body) => fetch(prefix + "preset-" + op, {method:"POST",body:new URLSearchParams(body)}));
+      show("${firmware}");
+    ` : await fs.readFile(path.join(__dirname,"../web",file));
+    await route.fulfill({body,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
+  });
+  await page.goto("http://mini-usb.test/?lang=en");
+  await page.locator("#mini-open").click();
+  await page.locator("#mini-topic").selectOption("presets");
+  await page.locator("#mini-preset-slot").waitFor();
+  assert.equal(await page.getByRole("button",{name:"Save preset"}).count(), 0);
+  writesAllowed = true;
+  await page.locator("#read-mini-settings").click();
+  await page.locator("#mini-preset-slot").selectOption("U30");
+  await page.locator("#mini-preset-name").fill("Backup");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button",{name:"Save preset"}).click();
+  await page.getByText("Change confirmed").waitFor();
+  assert.deepEqual(posted,[{value:"U30",arg1:"Backup",arg2:"",occupied:"0"}]);
+});
+
+test("the USB meters page opens presets for an attached non-Mini DSP", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3000);
+  const firmware = "FIR408 V0113P";
+  const channelIds = ["InA","InB","InC","InD",...Array.from({length:8}, (_, i) => "Out" + (i + 1))];
+  const channels = channelIds.map(id => ({id,level_db:-40,clip:false,limiter_active:false}));
+  const sample = {firmware,channels,recorded_at:"2026-11-30T00:00:00Z"};
+  const slots = Array.from({length:19}, (_, i) => ({slot:"U" + String(i + 1).padStart(2, "0"), name:"", available:false}));
+  await page.route("http://fir-usb.test/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "live.html";
+    if (file === "initial-meters.json") return route.fulfill({json:sample});
+    if (file.startsWith("cgi-bin/")) {
+      const op = file.split("/").at(-1);
+      const data = op === "capabilities" ? {firmware,transport:"usb",preset_slots:slots.map(row=>row.slot),preset_write:true} :
+        op === "presets-json" ? {firmware,active_name:"Default Preset",slots} :
+        {firmware,slot:"F00"};
+      return route.fulfill({json:data});
+    }
+    let body = await fs.readFile(path.join(__dirname,"../web",file));
+    if (file === "live.html") body = body.toString().replace("<body>", '<body data-usb-presets="true">');
+    await route.fulfill({body,contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
+  });
+  await page.goto("http://fir-usb.test/?lang=en");
+  await page.locator("#live-presets-open").click();
+  const dialog = page.locator("#live-presets");
+  await dialog.getByText("U19", {exact:true}).waitFor();
+  assert.equal(await dialog.locator(".preset-slot").count(), 20);
+  assert.equal(await dialog.getByRole("button",{name:"Save preset"}).isVisible(), true);
+});
