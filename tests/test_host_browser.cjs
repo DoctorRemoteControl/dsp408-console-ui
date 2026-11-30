@@ -20,9 +20,10 @@ test("standalone hosts select their device, show its physical channels and use t
     const channels=[...inputs,...outputs].map(id=>({id,name:id,gain_db:0,phase:'normal',delay_ms:0,muted:false,
       level_db:-19,clip:false,limiter_active:false}));
     return {
-      describe:async()=>({connected:sessionStorage.on==='1',label:'Test DSP',inputs,outputs,transports:['usb'],
+      describe:async()=>({connected:sessionStorage.on==='1',label:'Test DSP',inputs,outputs,transports:['usb','tcp','simulation'],
+        transport:sessionStorage.on==='1'?'usb':undefined,
         reads:['status','meters','capabilities'],bandCounts:{Out4:7},writes:[]}),
-      listTargets:async()=>[{id:'hid-1',label:'Test USB'}],
+      listTargets:async kind=>kind==='simulation'?[{id:'sim',label:'4x4 Mini'}]:[{id:'hid-1',label:'Test USB'}],
       connect:async target=>{if(target.id!=='hid-1')throw Error('wrong device');sessionStorage.on='1'},
       disconnect:async()=>{sessionStorage.on='0'},
       request:async(op,{query})=>{
@@ -40,11 +41,34 @@ test("standalone hosts select their device, show its physical channels and use t
     if (pathname.includes("/cgi-")) { cgi.push(pathname);return route.abort(); }
     const name = pathname === "/" ? "index.html" : pathname.slice(1);
     const body = name === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", name));
-    await route.fulfill({body,contentType:name.endsWith(".html")?"text/html":name.endsWith(".css")?"text/css":"text/javascript"});
+    await route.fulfill({body,contentType:name.endsWith(".html")?"text/html":name.endsWith(".css")?"text/css":
+      name.endsWith(".svg")?"image/svg+xml":"text/javascript"});
   });
+  await page.setViewportSize({width:360, height:740});
   await page.goto("http://console.test/?host=desktop&lang=de");
-  await page.locator("#host-connect").click();
+  const connection = page.locator("#host-connection");
+  const transport = connection.getByRole("combobox", {name:"Verbindungsart"});
+  const transportLabel = connection.getByText("Verbindungsart", {exact:true});
+  await connection.getByText("Geräteverbindung", {exact:true}).waitFor();
+  assert.equal(await connection.locator("summary span").getAttribute("data-icon"), "device");
+  assert.equal(await transportLabel.getAttribute("data-icon"), "usb");
+  assert.ok(await connection.evaluate(node => node.scrollWidth <= node.clientWidth));
+  const refresh = connection.getByRole("button", {name:"Geräteliste aktualisieren"});
+  assert.equal(await refresh.getAttribute("data-icon"), "refresh");
+  await transport.selectOption("tcp");
+  assert.equal(await transportLabel.getAttribute("data-icon"), "ethernet");
+  assert.equal(await refresh.isVisible(), false);
+  await transport.selectOption("simulation");
+  assert.equal(await transportLabel.getAttribute("data-icon"), "simulator");
+  await connection.getByRole("option", {name:"4x4 Mini"}).waitFor({state:"attached"});
+  await transport.selectOption("usb");
+  const connect = connection.getByRole("button", {name:"Verbinden", exact:true});
+  assert.equal(await connect.getAttribute("data-icon"), "connect");
+  await connect.click();
   await page.waitForFunction(()=>document.querySelectorAll(".channel-led").length===6);
+  assert.equal(await connection.locator("summary span").getAttribute("data-icon"), "usb");
+  assert.equal(await connection.evaluate(node => node.open), false);
+  await page.locator('.mute-state[data-icon="speaker"]:visible').first().waitFor();
   await page.locator("#nav-delay").waitFor();
   assert.deepEqual(await page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id)),
     ["nav-overview","nav-delay"]);
@@ -67,7 +91,9 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.locator("#nav-common").click();
   assert.equal(await page.locator("#nav-routing").isVisible(), false);
   await page.locator("#host-connection summary").click();
-  await page.locator("#host-disconnect").click();
+  const disconnect = connection.getByRole("button", {name:"Verbindung trennen", exact:true});
+  assert.equal(await disconnect.getAttribute("data-icon"), "disconnect");
+  await disconnect.click();
   await page.locator("#host-connect").waitFor();
   assert.equal(await page.locator(".channel-led").count(), 0);
   assert.deepEqual(cgi, []);
@@ -121,6 +147,9 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.goto("http://console.test/?host=desktop&lang=en");
   const out = page.locator('.channel[data-channel="Out1"]');
   await page.waitForFunction(() => window.statusVersion === "10");
+  const connection = page.locator("#host-connection");
+  assert.equal(await connection.locator("summary span").getAttribute("data-icon"), "device");
+  assert.equal(await connection.getByText("Connection type", {exact:true}).getAttribute("data-icon"), "device");
   const input = page.locator('.channel[data-channel="InA"]');
   await input.locator(".strip-disclosure").click();
   await input.getByText("Gain is read-only on this channel", { exact: true }).waitFor();
@@ -132,6 +161,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const mute = out.getByRole("button", {name:"Mute Out1",exact:true});
   await mute.click();
   await out.getByText("Mute setting confirmed").waitFor();
+  assert.equal(await mute.getAttribute("data-icon"), "mute");
   const slider = out.locator("input[type=range]");
   await out.locator(".strip-disclosure").click();
   assert.deepEqual(await slider.evaluate(field => [field.min, field.max, field.step]), ["0", "400", "1"]);
