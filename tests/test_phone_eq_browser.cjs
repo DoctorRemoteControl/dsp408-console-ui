@@ -111,6 +111,22 @@ test("a mouse-operated landscape window keeps both PEQ panels visible", async co
   assert.equal(await page.locator(".eq-editor-controls").isVisible(), true);
 });
 
+test("an off-grid PEQ draft shows the device step and moves the graph to that gain", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, {viewport: {width: 960, height: 680}});
+  const gain = page.locator('.eq-editor-form input[type="number"]').nth(2);
+  const hint = page.locator('.eq-editor-form output');
+  const point = page.locator('.eq-point').first();
+  await gain.fill("-3.19");
+  assert.equal(await hint.innerText(), "DSP step · -3.1 dB");
+  const drafted = await point.evaluate(node => node.style.top);
+  await gain.fill("-3.1");
+  assert.equal(await hint.isHidden(), true);
+  assert.equal(await point.evaluate(node => node.style.top), drafted);
+  assert.equal(await page.evaluate(() => writes), 0);
+});
+
 test("inline and fullscreen share the PEQ draft, selection and meter LEDs through disposal", async context => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
