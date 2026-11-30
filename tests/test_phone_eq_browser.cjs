@@ -40,7 +40,7 @@ async function openEditor(browser, options, inline = false) {
           });
       </script>` });
   });
-  await page.goto("http://eq.test/");
+  await page.goto("http://eq.test/?lang=en");
   await page.locator("#open").click();
   await page.locator(".eq-editor-layout").waitFor();
   return page;

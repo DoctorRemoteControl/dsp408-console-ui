@@ -11,6 +11,20 @@ remembers its selected channel and editor.
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.
 
+## FIR Painter
+
+Choose **Inputs** or **Outputs**, select a FIR408 channel and open **Channel settings → FIR Painter**.
+**Offline FIR Painter** also opens without a connected processor. Drag a point on the logarithmic
+frequency axis or enter its frequency and gain. The graph overlays the requested response and the
+response calculated from the exported 512-tap, 96 kHz linear-phase filter. Its delay is 2.67 ms.
+The editor keeps separate drafts for each channel while the page is open.
+
+Load a 512-coefficient TXT file to compare another filter. A two-column Hz/dB measurement or a
+FIR Tools response CSV adds measured and predicted response curves on their own level scale.
+Export the design as a DSP-compatible TXT file. On a channel with verified upload support,
+**Prepare channel transfer** places it in the channel import form. Review the channel and filter
+name there and confirm **Import FIR file** to write it.
+
 ## Chat and MCP
 
 Use **Assistant → Set up assistant** to pair the connected console and configure the optional OpenAI key. The Assistant tab shows the conversation and crossover proposals for local review. MCP clients can also read device settings and propose changes. The companion and the standalone stdio entry point run on the operator’s computer. [Setup, key handling and tools](docs/assistant.md)
