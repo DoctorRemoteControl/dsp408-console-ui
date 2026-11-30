@@ -33,7 +33,7 @@ async function openEditor(browser, options, inline = false) {
           {channels: new Map(), queueTask: async task => {
             if (window.pauseTask) await new Promise(resolve => { window.resumeTask = resolve; });
             return task();
-          }, postSetting: () => { window.writes++; }}, {
+          }, postSetting: (op, channel, values) => { window.writes++; window.lastGain = values[3]; }}, {
             channel: "Out1", count: bands.length, specs: filterFields, readBands: () => { window.reads++; return {bands}; },
             mount: ${inline} ? document.querySelector("#mount") : undefined,
             canEdit: () => true, isCurrent: () => true, onStatusUpdate: () => () => { window.cleanups++; },
@@ -125,6 +125,21 @@ test("an off-grid PEQ draft shows the device step and moves the graph to that ga
   assert.equal(await hint.isHidden(), true);
   assert.equal(await point.evaluate(node => node.style.top), drafted);
   assert.equal(await page.evaluate(() => writes), 0);
+});
+
+test("PEQ submits the device tenth shown for a high precision typed draft", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, {viewport: {width: 960, height: 680}});
+  const gain = page.locator('.eq-editor-form input[type="number"]').nth(2);
+  const apply = page.locator('.eq-editor-form button[type="submit"]');
+  await gain.fill("12.000000000000000001");
+  assert.ok(await apply.isDisabled());
+  await gain.fill("-0.89999999999999999");
+  assert.equal(await page.locator('.eq-editor-form output').innerText(), "DSP step · -0.8 dB");
+  await apply.click();
+  await page.waitForFunction(() => writes === 1);
+  assert.equal(await page.evaluate(() => lastGain), "-0.8");
 });
 
 test("inline and fullscreen share the PEQ draft, selection and meter LEDs through disposal", async context => {

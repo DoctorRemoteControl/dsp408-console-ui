@@ -29,3 +29,18 @@ test("editable dB fields preview the step for their own DSP control", async () =
   ]) assert.equal(spec.storedDb(entered) || 0, expected);
   assert.equal(limiter.fields[4].step, 1);
 });
+
+test("typed decimals retain their side of a device step before binary conversion", async () => {
+  const { dbInRange, storedDbStep } = await import("../web/db-steps.js");
+  for (const [control, text, expected] of [
+    ["gain", "-15.950000000000000001", -16], ["gain", "-1595e-2", -15.9],
+    ["matrix", "-0.899999999999999999", -0.8], ["peq", "+.899999999999999999", 0.8],
+    ["threshold", "64999999999999999999e-19", 6], ["threshold", "0e999999", 0],
+  ]) assert.equal(storedDbStep(text, control), expected);
+  assert.equal(dbInRange("12.000000000000000001", -12, 12), false);
+  assert.equal(dbInRange("-90.000000000000000001", -90, 20), false);
+  assert.equal(dbInRange("1.2e1", -12, 12), true);
+  assert.equal(dbInRange(".0000001", 0, 0), false);
+  for (const invalid of ["0x0a", "", true, null, Infinity])
+    assert.equal(dbInRange(invalid, -90, 20), false);
+});
