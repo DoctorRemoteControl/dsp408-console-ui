@@ -11,6 +11,10 @@ remembers its selected channel and editor.
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.
 
+## Chat and MCP
+
+Pair the connected console with the optional local companion to read device settings and review crossover proposals from an OpenAI chat or MCP client. The companion and the standalone stdio entry point run on the operator’s computer. [Setup, key handling and tools](docs/assistant.md)
+
 ## Develop the UI
 
 Open this project's `web/` to change the interface. Run `make test` for the export
