@@ -2,6 +2,11 @@
 
 The browser console for the Python, Electron, Java and OpenWrt DSP408 applications. Edit the screens, shared styles, symbols and German/English messages in `web/`. The device transports belong to the four host applications. This project starts from the MIT-licensed DSP408-on-OpenWrt console at revision d8191ec.
 
+**Common** collects Gain, Gate, Compressor, Limiter, Delay, Matrix and GEQ. **Inputs**
+and **Outputs** open the physical channels of the connected device. Each bank keeps
+its selected channel and editor. The preset button and device settings are in the header
+and navigation bar.
+
 ## Develop the UI
 
 Open this project's `web/` to change the interface. Run `make test` for the export

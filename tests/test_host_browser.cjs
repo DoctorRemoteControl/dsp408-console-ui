@@ -2,6 +2,11 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+
+async function selectChannel(page, id) {
+  await page.locator(id.startsWith("In") ? "#nav-inputs" : "#nav-outputs").click();
+  await page.locator(`[data-channel-tab="${id}"]`).click();
+}
 const { chromium } = require("playwright-core");
 
 test("standalone hosts select their device, show its physical channels and use the shared PEQ", async context => {
@@ -39,14 +44,20 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.goto("http://console.test/?host=desktop&lang=de");
   await page.locator("#host-connect").click();
   await page.waitForFunction(()=>document.querySelectorAll(".channel-led").length===6);
-  await page.locator("#nav-channel").click();
-  await page.locator("#channel-select").selectOption("Out4");
+  assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge"]);
+  await selectChannel(page, "Out4");
+  assert.equal(await page.locator("[data-channel-tab]:visible").count(), 4);
   await page.locator("#nav-eq").click();
-  assert.equal(await page.locator("#channel-select").inputValue(), "Out4");
+  assert.equal(await page.locator('[data-channel-tab][aria-current="page"]').innerText(), "Out4");
   await page.locator(".eq-point").first().waitFor();
   assert.equal(await page.locator(".eq-point").count(), 7);
   assert(await page.locator(".eq-editor input").first().isDisabled());
-  await page.locator("#nav-overview").click();
+  await selectChannel(page, "InB");
+  assert.equal(await page.locator("[data-channel-tab]:visible").count(), 2);
+  await page.locator("#nav-outputs").click();
+  await page.locator('#nav-eq[aria-current="page"]').waitFor();
+  await page.locator('[data-channel-tab="Out4"][aria-current="page"]').waitFor();
+  await page.locator("#nav-common").click();
   assert.equal(await page.locator("#nav-routing").isVisible(), false);
   await page.locator("#host-connection summary").click();
   await page.locator("#host-disconnect").click();
@@ -155,8 +166,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.evaluate(() => { window.mismatchGain = true; });
   await out.locator(".apply").click();
   await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
-  await page.locator("#nav-channel").click();
-  await page.locator("#channel-select").selectOption("Out1");
+  await selectChannel(page, "Out1");
   const channelGain = page.locator('#channel-controls form[data-op="gain"]');
   const channelSlider = channelGain.getByRole("slider");
   assert.deepEqual(await channelSlider.evaluate(field => [field.min, field.max, field.step]), ["0", "400", "1"]);
@@ -178,7 +188,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   assert.equal(await page.locator(".eq-band-list .draft").count(), 1);
   page.once("dialog", dialog => dialog.accept());
   await page.locator("#open-presets").click();
-  await page.locator("#nav-presets[aria-current=page]").waitFor();
+  await page.locator("#view-presets").waitFor();
   await page.getByRole("button",{name:"Read preset list"}).click();
   await page.waitForFunction(()=>document.querySelector("#presets-panel select")?.options.length===2);
   await page.locator("#host-connection summary").click();
@@ -189,7 +199,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.getByRole("heading",{name:"Registry"}).waitFor();
 });
 
-test("the Dynamics tab follows the selected channel and honors USB write capabilities", async context => {
+test("shared dynamics opens the matching channel processor and honors USB write capabilities", async context => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 844, height: 390 }, hasTouch: true });
@@ -239,27 +249,37 @@ test("the Dynamics tab follows the selected channel and honors USB write capabil
   async function open(query, id) {
     await page.goto("http://dynamics.test/?host=desktop&" + query);
     await page.locator('#connection[data-state="online"]').waitFor();
-    await page.locator("#nav-dynamics").click();
-    await page.locator("#channel-select").selectOption(id);
+    await selectChannel(page, id);
   }
   await open("lang=de", "InA");
+  await page.locator("#nav-common").click();
+  await page.locator("#nav-limiter").click();
+  await page.locator("#limiter-controls").getByRole("button", { name: "Out2", exact: true }).click();
+  await page.locator('[data-channel-tab="Out2"][aria-current="page"]').waitFor();
+  await page.locator('[data-processor="limiter"][aria-pressed="true"]').waitFor();
+  await page.locator("#channel-limiter").waitFor();
+  await page.locator("#nav-common").click();
+  await page.locator('#nav-limiter[aria-current="page"]').waitFor();
+  await page.locator("#nav-geq").click();
+  await page.getByText("Diese Firmware hat keinen Eingangs-GEQ.").waitFor();
+  await page.locator("#nav-inputs").click();
   const toolbar = page.locator(".processor-tabs");
   const compressor = toolbar.getByRole("button", { name: "Kompressor", exact: true });
   await compressor.click();
   const input = page.locator("#channel-input-compressor");
   await input.waitFor();
-  assert.equal(await toolbar.getByRole("button", { name: "Limiter", exact: true }).isDisabled(), true);
+  assert.equal(await toolbar.locator('[data-processor="limiter"]').isVisible(), false);
   await input.getByLabel("Schwelle (dB)", { exact: true }).fill("-18");
   await input.getByRole("button", { name: "Übernehmen" }).click();
   await input.getByText("Änderung bestätigt", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.writes.map(({op,channel,value,settings_version}) =>
     [op, channel, value, settings_version])), [["input-compressor", "InA", "-18", "15"]]);
 
-  await page.locator("#channel-select").selectOption("Out2");
+  await selectChannel(page, "Out2");
   await toolbar.getByRole("button", { name: "Limiter", exact: true }).click();
   const limiter = page.locator("#channel-limiter");
   await limiter.waitFor();
-  assert.equal(await compressor.isDisabled(), true);
+  assert.equal(await toolbar.locator('[data-processor="compressor"]').isVisible(), false);
   await limiter.locator('input[type="number"]:enabled').first().waitFor();
 
   await open("lang=en&classic&read-only", "Out2");
@@ -323,13 +343,14 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await page.setViewportSize({width:375, height:700});
   const tabs = page.locator(".view-tabs");
   assert.deepEqual(await tabs.getByRole("button").allTextContents(),
-    ["Übersicht","Routing","Kanäle","EQ","Weichen","Dynamik","Presets"]);
-  assert.ok(await tabs.evaluate(node => node.scrollWidth > node.clientWidth));
+    ["Gemeinsam","Eingänge","Ausgänge"]);
+  assert.ok(await tabs.evaluate(node => node.scrollWidth <= node.clientWidth));
   const gear = page.getByRole("button", { name:"Geräteeinstellungen", exact:true });
   const gearBefore = await gear.boundingBox();
   await tabs.evaluate(node => { node.scrollLeft = node.scrollWidth; });
   assert.equal((await gear.boundingBox()).x, gearBefore.x);
   await page.setViewportSize({width:844, height:390});
+  await page.locator("#nav-outputs").click();
   await page.locator("#nav-crossover").click();
   await page.locator(".crossover-row").last().waitFor();
   assert.equal(await page.locator(".crossover-row").count(), 2);
@@ -387,7 +408,43 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await second.getByRole("heading", { name: "FIR-Generator" }).waitFor();
   assert.equal(await second.locator('form[data-op="fir-mode"]').count(), 0);
   await page.locator("#nav-channel").click();
-  assert.equal(await page.locator("#channel-select").inputValue(), "Out2");
+  await page.locator('[data-channel-tab="Out2"][aria-current="page"]').waitFor();
   await page.locator("#nav-crossover").click();
   await second.waitFor();
+});
+
+test("a link-only C50 session can return from device settings and keeps the read-only login path", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const writes = [];
+  await page.route("https://router.test:8443/**", handle);
+  await page.route("http://router.test:8080/**", handle);
+  async function handle(route) {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== "GET") writes.push(url.pathname);
+    const file = url.pathname.slice(1) || "index.html";
+    if (file.endsWith(".js") || file.endsWith(".css") || file === "index.html") {
+      let body = await fs.readFile(path.join(__dirname, "../web", file), "utf8");
+      if (file === "index.html") body = body.replace("<body>", '<body data-live-console="true" data-live-metering="true" data-live-edit-port="8443">');
+      return route.fulfill({ body, contentType: file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html" });
+    }
+    await route.fulfill({ json: { status:null, state:"syncing", recorded_at:null } });
+  }
+  await page.goto("https://router.test:8443/?lang=de");
+  const links = page.locator("#nav-links-only");
+  await links.waitFor();
+  await page.locator("#view-channel").waitFor();
+  await page.locator("#nav-diagnostics").click();
+  await page.locator("#view-diagnostics").waitFor();
+  await links.click();
+  await page.locator("#view-channel").waitFor();
+  assert.equal(await page.locator(".view-tabs").isVisible(), false);
+  await page.goto("http://router.test:8080/?lang=de");
+  await page.locator("#live-edit-login").waitFor();
+  await page.waitForFunction(() => document.querySelector("#view-overview").hidden);
+  assert.equal(await links.isVisible(), false);
+  assert.equal(await page.locator("#channel-tools").isVisible(), false);
+  assert.deepEqual(writes, []);
 });
