@@ -35,14 +35,16 @@ export async function openConsoleHost() {
   try {
     const { createHost } = await import("./console-adapter.js");
     const adapter = await createHost();
+    const multi = typeof adapter.listDevices === "function" && typeof adapter.selectDevice === "function" &&
+      typeof adapter.readDeviceMeters === "function";
+    const overview = multi ? mountDeviceOverview(panel, adapter,
+      kind => transports[kind] ? t(transports[kind].label) : "") : undefined;
     const state = await adapter.describe();
     if (!Array.isArray(state.transports) || typeof state.connected !== "boolean" ||
         (state.connected && (!Array.isArray(state.inputs) || !Array.isArray(state.outputs) || !Array.isArray(state.reads)))) {
       throw new Error(t("The device returned incomplete connection information."));
     }
     const host = { adapter, state, transitioning: false };
-    const multi = typeof adapter.listDevices === "function" && typeof adapter.selectDevice === "function" &&
-      typeof adapter.readDeviceMeters === "function";
     const switchDevice = state.connected && state.transports.includes("registered");
     const leaving = () => panel.dispatchEvent(new Event("disconnecting", { cancelable: true }));
     const form = element("form", "host-fields");
@@ -111,10 +113,10 @@ export async function openConsoleHost() {
       catch (error) { message.textContent = error.message; }
       finally { busy = false; panel.inert = false; }
     }
-    const overview = multi ? mountDeviceOverview(panel, adapter, state.deviceId ?? state.target?.id,
-      id => run(async () => {
-        if (id !== (state.deviceId ?? state.target?.id)) await changeSelection(() => adapter.selectDevice(id));
-      }), kind => transports[kind] ? t(transports[kind].label) : "") : undefined;
+    const selectedId = state.deviceId ?? state.target?.id;
+    overview?.bindSelection(selectedId, id => run(async () => {
+      if (id !== selectedId) await changeSelection(() => adapter.selectDevice(id));
+    }));
     async function changeSelection(change) {
       if (!leaving()) return;
       host.transitioning = true;

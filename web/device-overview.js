@@ -26,7 +26,7 @@ function renderMeter({ meter, output, line }, channels, sharedClip = false) {
   return current || clip;
 }
 
-export function mountDeviceOverview(panel, adapter, selected, select, transportLabel) {
+export function mountDeviceOverview(panel, adapter, transportLabel) {
   const overview = element("section", "shell device-overview");
   overview.id = "host-overview";
   const heading = element("h2", "", t("Connected DSPs"));
@@ -39,12 +39,13 @@ export function mountDeviceOverview(panel, adapter, selected, select, transportL
   const rows = new Map();
   let timer;
   let controller;
+  let selected, select;
 
   function addRow(id) {
     const item = element("article", "device-overview-item");
     item.dataset.deviceId = id;
     const title = button("", "button", "device");
-    title.addEventListener("click", () => select(id));
+    title.addEventListener("click", () => select?.(id));
     const connection = element("p", "device-overview-connection");
     const meters = [meterRow(t("Inputs")), meterRow(t("Outputs"))];
     item.append(title, connection, ...meters.map(row => row.line));
@@ -58,7 +59,7 @@ export function mountDeviceOverview(panel, adapter, selected, select, transportL
     const row = rows.get(device.id) ?? addRow(device.id);
     const active = device.id === selected;
     row.title.textContent = device.label || device.id;
-    row.title.disabled = !device.connected;
+    row.title.disabled = !device.connected || !select;
     if (active) row.title.setAttribute("aria-current", "true");
     else row.title.removeAttribute("aria-current");
     const details = [transportLabel(device.transport), device.firmware].filter(Boolean).join(" · ");
@@ -149,6 +150,12 @@ export function mountDeviceOverview(panel, adapter, selected, select, transportL
   document.addEventListener("visibilitychange", () => document.hidden ? stop() : resume());
   window.addEventListener("pagehide", stop);
   window.addEventListener("pageshow", resume);
+  function bindSelection(id, choose) {
+    selected = id;
+    select = choose;
+    for (const row of rows.values()) render(row.device);
+  }
+
   resume();
-  return { stop, resume };
+  return { stop, resume, bindSelection };
 }

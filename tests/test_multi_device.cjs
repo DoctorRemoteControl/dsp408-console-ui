@@ -17,9 +17,12 @@ test("two identical firmware devices show independent levels and a guarded selec
       gain_db:0, muted:false, name:id, phase:"normal",delay_ms:0});
     const sample = (id) => ({firmware,channels:[row("InA",id==="sub"?-22:-32),row("Out1",id==="sub"?(window.subLevel??-10):-20)]});
     return {
-      describe:()=>({connected:true,deviceId:selected,identity:selected+"-instance",label:names[selected],
-        target:{transport:"registered",id:selected},transports:["registered"],
-        inputs:["InA"],outputs:["Out1"],reads:["status","meters","capabilities"],writes:[]}),
+      describe:async()=>{
+        if(!sessionStorage.getItem("selected"))await new Promise(resolve=>window.finishDescribe=resolve);
+        return {connected:true,deviceId:selected,identity:selected+"-instance",label:names[selected],
+          target:{transport:"registered",id:selected},transports:["registered"],
+          inputs:["InA"],outputs:["Out1"],reads:["status","meters","capabilities"],writes:[]};
+      },
       listTargets:()=>Object.entries(names).map(([id,label])=>({id,label})),
       listDevices:()=>Object.entries(names).map(([id,label])=>({id,label,firmware,transport:"usb",connected:true})),
       readDeviceMeters:async id=>{
@@ -44,13 +47,15 @@ test("two identical firmware devices show independent levels and a guarded selec
     await route.fulfill({ body, contentType: file.endsWith(".html") ? "text/html" :
       file.endsWith(".css") ? "text/css" : "text/javascript" });
   });
-  await page.goto("http://multi-dsp.test/?host=desktop&lang=en");
+  await page.goto("http://multi-dsp.test/?host=desktop&lang=en", {waitUntil:"commit"});
   const overview = page.locator("#host-overview");
   const sub = overview.locator('[data-device-id="sub"]');
   const monitor = overview.locator('[data-device-id="monitor"]');
   await sub.getByText(/-10[.,]0 dB/).waitFor();
   await monitor.getByText(/-20[.,]0 dB/).waitFor();
-  assert.equal(await sub.getByRole("button").getAttribute("aria-current"), "true");
+  assert.equal(await sub.getByRole("button").isDisabled(), true);
+  await page.evaluate(() => window.finishDescribe());
+  await page.waitForFunction(() => document.querySelector('[data-device-id="sub"] button')?.getAttribute("aria-current")==="true");
   await page.evaluate(() => { window.slowMonitor = true; window.subLevel = -9; });
   await page.waitForFunction(() => typeof window.finishMonitor === "function");
   await sub.getByText(/-9[.,]0 dB/).waitFor();
