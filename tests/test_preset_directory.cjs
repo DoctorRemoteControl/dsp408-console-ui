@@ -10,7 +10,7 @@ test("a hosted preset directory loads on entry and keeps active, selected and em
   const page = await browser.newPage();
   page.setDefaultTimeout(2400);
   const adapter = `export function createHost() {
-    const firmware="DSP408 V0104", channels=["InA","Out1"].map(id =>
+    const firmware=location.search.includes("fir")?"FIR408 V0113P":"DSP408 V0104", channels=["InA","Out1"].map(id =>
       ({id,name:id,muted:false,gain_db:0,delay_ms:0,phase:"normal",level_db:-18,clip:false,limiter_active:false}));
     let revision=7;
     const rows=[{slot:"U01",name:"Concert",available:true},{slot:"U02",name:"",available:false},
@@ -89,6 +89,18 @@ test("a hosted preset directory loads on entry and keeps active, selected and em
   await panel.getByRole("button",{name:"Load preset"}).click();
   await panel.getByText("DSP acknowledged the preset command",{exact:true}).waitFor();
   assert.equal(await panel.locator("[data-state=success]").count(),0);
+
+  // FIR store changes the active slot. A matching directory name alone cannot confirm it.
+  await page.goto("http://presets.test/?host=desktop&lang=en&fir");
+  await page.locator("#open-presets").click();
+  await choice("U02").click();
+  await panel.getByLabel("New preset name").fill("Backup");
+  page.once("dialog",dialog=>dialog.accept());
+  await panel.getByRole("button",{name:"Save preset"}).click();
+  await panel.getByText("Preset readback does not match the request.",{exact:false}).waitFor();
+  assert.equal(await panel.locator("[data-state=success]").count(),0);
+  assert.equal(await panel.getByRole("button",{name:"Save preset"}).isDisabled(),true);
+
 });
 
 test("the C50 reads its cached directory without borrowing a live session for the active slot", async t => {
