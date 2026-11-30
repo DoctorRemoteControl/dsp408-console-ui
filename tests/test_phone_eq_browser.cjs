@@ -33,8 +33,16 @@ async function openEditor(browser, options, inline = false) {
           {channels: new Map(), queueTask: async task => {
             if (window.pauseTask) await new Promise(resolve => { window.resumeTask = resolve; });
             return task();
-          }, postSetting: (op, channel, values) => { window.writes++; window.lastGain = values[3]; }}, {
-            channel: "Out1", count: bands.length, specs: filterFields, readBands: () => { window.reads++; return {bands}; },
+          }, postSetting: (op, channel, values, version) => {
+            window.writes++;
+            window.lastGain = values[3];
+            window.lastWrite = { op, channel, values, version };
+            const [number, frequency, q, gain, type, bypass] = values;
+            bands[Number(number) - 1] = { frequency_hz: Number(frequency), q: Number(q),
+              gain_db: Number(gain), type, bypass: bypass === "on" };
+          }}, {
+            channel: "Out1", count: bands.length, specs: filterFields,
+            readBands: () => { window.reads++; return {bands: [...bands], settingsVersion: String(100 + window.writes)}; },
             mount: ${inline} ? document.querySelector("#mount") : undefined,
             canEdit: () => true, isCurrent: () => true, onStatusUpdate: () => () => { window.cleanups++; },
           });
@@ -110,6 +118,69 @@ test("a mouse-operated landscape window keeps both PEQ panels visible", async co
   assert.equal(await page.locator(".eq-page-switch").isVisible(), false);
   assert.equal(await page.locator(".eq-editor-plot").isVisible(), true);
   assert.equal(await page.locator(".eq-editor-controls").isVisible(), true);
+});
+
+test("desktop EQ shows the selected bypassed filter shape and retains the active response", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, { viewport: { width: 1100, height: 720 } }, true);
+  await page.locator(".eq-band-list button").nth(2).click();
+  const heights = await page.locator(".eq-curve canvas").evaluate(canvas => {
+    const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    const green = [], amber = [];
+    for (let i = 0; i < data.length; i += 4) {
+      const y = Math.floor(i / 4 / canvas.width);
+      if (data[i] === 163 && data[i + 1] === 255 && data[i + 2] === 98) green.push(y);
+      if (data[i] === 255 && data[i + 1] === 210 && data[i + 2] === 142) amber.push(y);
+    }
+    return [green, amber].map(rows => Math.max(...rows) - Math.min(...rows));
+  });
+  assert(heights.every(height => height > 10), "The selected bypassed filter and the active bands each have a visible response");
+});
+
+test("dragging a PEQ point previews first and sends one versioned band write on release", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, { viewport: { width: 1100, height: 720 } }, true);
+  const point = page.locator('.eq-point[data-eq-band="6"]');
+  const position = await point.boundingBox();
+  const x = position.x + position.width / 2, y = position.y + position.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 24, y - 22, { steps: 4 });
+  assert.notEqual(await point.evaluate(node => node.getBoundingClientRect().x), position.x);
+  assert.equal(await page.evaluate(() => writes), 0);
+  await page.mouse.up();
+  await page.waitForFunction(() => writes === 1 && reads === 2, null, { timeout: 2000 });
+  const write = await page.evaluate(() => lastWrite);
+  assert.deepEqual([write.op, write.channel, write.values[0], write.version], ["peq", "Out1", "6", "100"]);
+  assert(Number(write.values[1]) > 1280);
+  assert(Number(write.values[3]) > -6);
+  assert.equal(await page.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
+});
+
+test("a cancelled touch drag restores the point and a completed drag shows its write feedback on the graph page", async context => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await openEditor(browser, { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+  const point = page.locator('.eq-point[data-eq-band="6"]');
+  const device = await page.context().newCDPSession(page);
+  const touch = (type, ...touchPoints) => device.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const start = await point.evaluate(node => ({ left: node.style.left, top: node.style.top }));
+  const bounds = await point.boundingBox();
+  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  await touch("touchStart", { x, y });
+  await touch("touchMove", { x: x + 24, y: y - 25 });
+  assert.notDeepEqual(await point.evaluate(node => ({ left: node.style.left, top: node.style.top })), start);
+  await touch("touchCancel");
+  assert.deepEqual(await point.evaluate(node => ({ left: node.style.left, top: node.style.top })), start);
+  assert.equal(await page.evaluate(() => writes), 0);
+  await touch("touchStart", { x, y });
+  await touch("touchMove", { x: x + 24, y: y - 25 });
+  await touch("touchEnd");
+  await page.waitForFunction(() => writes === 1 && reads === 2, null, { timeout: 2000 });
+  const feedback = page.getByRole("status").filter({ hasText: "Change confirmed" });
+  assert.equal(await feedback.isVisible(), true);
 });
 
 test("an off-grid PEQ draft shows the device step and moves the graph to that gain", async context => {

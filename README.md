@@ -11,6 +11,10 @@ remembers its selected channel and editor.
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.
 
+In **PEQ**, the graph previews the response while you drag a point. Release it to send
+the change to the DSP. The dashed trace also previews a selected bypassed band. Use
+**Apply** for edits typed into the band controls.
+
 ## FIR Painter
 
 Choose **Inputs** or **Outputs**, select a FIR408 channel and open **Channel settings → FIR Painter**.
