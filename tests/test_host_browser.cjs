@@ -404,16 +404,40 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await plot.waitFor();
   const confirmedCurve = await plot.evaluate(canvas => canvas.toDataURL());
   const handle = output.getByRole("button", { name: /Hochpass-Grenzfrequenz/ });
-  await handle.press("ArrowRight");
-  assert.equal(Number(await frequency.inputValue()), 101);
   await handle.scrollIntoViewIfNeeded();
   const point = await handle.boundingBox();
-  const center = { x:point.x + point.width / 2, y:point.y + point.height / 2 };
+  const grip = { x:point.x + point.width * 0.75, y:point.y + point.height / 2 };
+  const original = await frequency.inputValue();
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x, grip.y + 8, { steps: 3 });
+  await page.mouse.up();
+  assert.equal(await frequency.inputValue(), original, "vertical motion preserves the confirmed cutoff");
+  assert.equal(await output.getByRole("button", { name: "Hochpass übernehmen" }).isDisabled(), true);
+  await frequency.fill("1000");  // DSP selector 170
+  await handle.press("ArrowRight");
+  assert.equal(Number(await frequency.inputValue()), 1023.37);
+  await handle.press("ArrowLeft");
+  assert.equal(Number(await frequency.inputValue()), 1000);
+  await frequency.fill("20158.74");  // selector 300
+  await handle.press("ArrowRight");
+  assert.equal(Number(await frequency.inputValue()), 20158.74);
+  assert.equal(await frequency.evaluate(field => field.checkValidity()), true);
+  await frequency.fill("19.686266");  // selector 0
+  await handle.press("ArrowLeft");
+  assert.equal(Number(await frequency.inputValue()), 19.686266);
+  const typed = "999.123456";
+  await frequency.fill(typed);
+  await handle.scrollIntoViewIfNeeded();
+  const resetPoint = await handle.boundingBox();
+  const center = { x:resetPoint.x + resetPoint.width / 2, y:resetPoint.y + resetPoint.height / 2 };
   await page.mouse.move(center.x, center.y);
   await page.mouse.down();
   await page.mouse.move(center.x + 24, center.y, { steps: 4 });
+  assert.ok(Number(await frequency.inputValue()) > Number(typed));
+  await page.mouse.move(center.x, center.y);
   await page.mouse.up();
-  assert.ok(Number(await frequency.inputValue()) > 101);
+  assert.equal(await frequency.inputValue(), typed, "returning the handle restores the exact cutoff draft");
   assert.equal(await output.getByRole("button", { name: /Tiefpass-Grenzfrequenz/ }).count(), 0);
   await frequency.fill("220");
   assert.notEqual(await plot.evaluate(canvas => canvas.toDataURL()), confirmedCurve);

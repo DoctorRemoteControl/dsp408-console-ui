@@ -73,6 +73,7 @@ test("landscape phone gives both PEQ pages the screen and preserves band drafts 
   assert.equal(await dialog.locator(".eq-point:visible").count(), 0);
   await dialog.locator(".eq-phone-mode").selectOption("bands");
   assert.equal(await dialog.locator(".eq-band-table tbody tr").count(), points);
+  assert.equal(await dialog.locator(".eq-band-table thead th").nth(2).textContent(), "Q");
   await dialog.locator(".eq-band-table tbody button").nth(2).click();
   await dialog.locator(".eq-phone-mode").selectOption("magnitude");
   assert.match(await dialog.locator(".eq-curve-legend").innerText(), /Band 3 · Bypass preview/);

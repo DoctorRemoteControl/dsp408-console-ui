@@ -111,3 +111,63 @@ test("persistent C50 monitoring reads FIR408 link groups and queues a settings r
   assert.ok(!readOps.some(([op])=>op==="link-edit-capabilities"));
   assert.ok(readOps.every(([,method])=>method==="GET"));
 });
+
+test("a test-tone source change requires explicit recovery and preserves the frequency selector", async t => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3000);
+  const adapter = `export function createHost() {
+    const firmware = "DSP408 V0104";
+    const channels = ["InA", "Out1"].map(id => ({id, name:id, gain_db:0, muted:false, phase:"normal",
+      delay_ms:0, level_db:null, clip:false, limiter_active:false}));
+    window.tone = {firmware, source:"pink", source_raw:1, sine_selector_raw:258, sine_frequency_hz:null};
+    window.writes = [];
+    return {
+      describe:() => ({connected:true, label:firmware, inputs:["InA"], outputs:["Out1"], transports:[],
+        reads:["test-tone"], writes:["test-tone-source","test-tone-sine"]}),
+      request(op, {method, body}) {
+        if (op==="status" || op==="meters") return {firmware, channels};
+        if (op==="capabilities") return {firmware, write_channels:{"--set-gain":[], "--set-mute":[]}};
+        if (op==="test-tone") return window.tone;
+        if (method==="POST" && op==="test-tone-source") {
+          window.writes.push(body.value);
+          return {ok:true, readback:{firmware, source:"analog", source_raw:0,
+            sine_selector_raw:window.replySelector, sine_frequency_hz:window.replySelector===0?20:25}};
+        }
+        throw Error(op);
+      }
+    }
+  }`;
+  await page.route("http://tone.test/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = file === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", file));
+    await route.fulfill({body, contentType:file.endsWith(".html")?"text/html":file.endsWith(".css")?"text/css":"text/javascript"});
+  });
+  await page.goto("http://tone.test/?host=desktop&lang=en");
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-diagnostics").click();
+  const read = page.getByRole("button", {name:"Read test tone"});
+  const source = page.getByLabel("Test-tone source", {exact:true});
+  const apply = page.getByRole("button", {name:"Apply source"});
+  await read.click();
+  await source.waitFor();
+  assert.equal(await source.inputValue(), "", "the form must not substitute analog for the actual pink noise");
+  await apply.click();
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await page.evaluate(() => { window.replySelector = 0; });
+  await source.selectOption("analog");
+  await apply.click();
+  await page.getByText("Change confirmed", {exact:true}).waitFor();
+
+  await page.evaluate(() => {
+    window.tone = {...window.tone, sine_selector_raw:17, sine_frequency_hz:1000};
+    window.replySelector = 1;
+  });
+  await read.click();
+  await page.waitForFunction(() => document.querySelector("#diagnostic-controls select")?.value === "pink");
+  await source.selectOption("analog");
+  await apply.click();
+  await page.getByText(/The response did not confirm the change/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.writes), ["analog", "analog"]);
+});
