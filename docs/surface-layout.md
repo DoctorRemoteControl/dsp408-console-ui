@@ -2,6 +2,10 @@
 
 Export a surface as JSON to reuse its layout, virtual fader profile and named scenes in another console. In the example, the **Master** fader changes the gain on `Out1`, **Night limiter** shifts its limiter threshold by −6 dB, and **Quiet scene** sets both virtual controls. [Example surface](surface-example.json) · [JSON schema](surface-layout.schema.json)
 
+Open the library under **Common → Control surfaces**. In the **UI editor**, select a tile in the preview to edit its properties, change its width or move it within the grid. The preview uses sample values and simulates fader and scene changes. The **Gain and limiter template** provides a linked trim for gain and one limiter, a second trim for all supported output limiters, and displays for the affected channel. When created offline the template includes all eight outputs. Check the bindings if your DSP exposes fewer outputs.
+
+**Open control window** fills the app window with the selected surface. Switch surfaces, read the DSP values, enable live control or enter browser fullscreen from the tools menu. Closing the window or switching to a different surface ends its live session.
+
 ## JSON version 1
 
 Each object has `version` (the integer `1`), `id`, `name`, `profile`, `widgets` and `scenes`. The optional `columns` sets the grid width from 1 to 6 and defaults to 2. A layout can contain up to 64 widgets and 64 scenes. Surface, widget and scene IDs start with a lowercase ASCII letter or digit and use up to 24 lowercase letters, digits or hyphens. Widget and scene IDs are unique within their respective lists. Keep widget IDs stable when editing a C50 published surface because assignments name individual widgets.

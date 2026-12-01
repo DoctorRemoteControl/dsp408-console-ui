@@ -43,11 +43,12 @@ async function openPanel(t, view = "player", lang = "en") {
   page.on("pageerror", error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
   const markup = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/surface-panel.css">
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/control-icons.css"><link rel="stylesheet" href="/surface-panel.css">
 <main id="root"></main>
 <script type="module">
 import { compileSurface } from "/surface-layout.js";
-import { mountSurfaceLibrary, mountSurfacePlayer } from "/surface-panel.js";
+import { mountSurfaceLibrary } from "/surface-library.js";
+import { mountSurfacePlayer } from "/surface-panel.js";
 const surface = ${JSON.stringify(surface)};
 const root = document.querySelector("#root");
 let panel, captured, identity = 'fixture-1', level = -19, available = true;
@@ -55,21 +56,24 @@ const listeners = new Set();
 const notify = () => listeners.forEach(callback => callback());
 const subscribe = callback => { listeners.add(callback); return () => listeners.delete(callback); };
 window.writes = [];
+window.captures = 0;
 window.changeReading = value => { level = value; notify(); };
 window.loseReading = () => { available = false; notify(); };
 window.switchDSP = () => { identity = 'fixture-2'; notify(); };
 const runtime = {
   describe: () => ({ deviceId: 'desk', identity, label: 'Desk DSP', channels: [
     { id: 'Out1', label: 'Out 1', parameters: ['gain', 'limiter-threshold'] },
+    { id: 'Out2', label: 'Out 2', parameters: ['gain', 'limiter-threshold'] },
   ] }),
   async capture(bindings) {
-    captured = new Map(bindings.map(binding => [binding.source,
+    window.captures++;
+    captured = new Map(bindings.map(binding => [binding.channel + '/' + binding.parameter,
       { ...binding, deviceId: 'desk', baseline: -12, current: -12 }]));
     return [...captured.values()];
   },
   preview(outputs) {
-    return outputs.map(({ source, offset }) => {
-      const target = captured.get(source);
+    return outputs.map(({ channel, parameter, offset }) => {
+      const target = captured.get(channel + '/' + parameter);
       if (!target) throw new Error('Uncaptured target');
       return { ...target, offset, requested: target.baseline + offset };
     });
@@ -109,6 +113,46 @@ window.remount();
   return page;
 }
 
+test("Opening a saved surface fills the window and keeps editor and DSP setup behind their own controls", async t => {
+  const page = await openPanel(t, "library");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "house.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(surface)),
+  });
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "House" }) });
+  await card.getByRole("button", { name: "Open control window" }).click();
+  const workspace = page.getByRole("dialog", { name: "House" });
+  await workspace.getByRole("slider", { name: "Master trim" }).waitFor();
+  assert.equal(await workspace.getByLabel("Surface JSON").count(), 0);
+  assert.equal(await workspace.getByRole("button", { name: "Read DSP values" }).isVisible(), false);
+  assert.deepEqual(await workspace.boundingBox(), { x: 0, y: 0, width: 360, height: 800 });
+  const columns = () => workspace.locator(".surface-grid")
+    .evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+  assert.equal(await columns(), 1);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  assert.equal(await columns(), 3);
+  await workspace.getByRole("button", { name: "Soundcheck" }).click();
+  assert.deepEqual(await page.evaluate(() => [captures, writes]), [0, []]);
+  await workspace.locator("[data-surface-tools-toggle]").click();
+  await workspace.getByRole("button", { name: "Read DSP values" }).click();
+  await workspace.locator("[data-surface-enable]").click();
+  await workspace.getByRole("button", { name: "Soundcheck" }).click();
+  assert.equal(await page.evaluate(() => writes.length), 1);
+  await page.keyboard.press("Escape");
+  await workspace.waitFor({ state: "hidden" });
+  await card.getByRole("button", { name: "Open control window" }).click();
+  assert.equal(await workspace.locator("[data-surface-disable]").isVisible(), false);
+});
+
+async function beginLive(page) {
+  await page.locator("[data-surface-tools-toggle]").click();
+  await page.locator("[data-surface-capture]").click();
+  await page.locator("[data-surface-enable]").click();
+}
+
+const cardNamed = (page, name) => page.getByRole("listitem").filter({
+  has: page.getByRole("heading", { name, exact: true }),
+});
+
 test("A permitted widget writes its own relative outputs only after explicit live enable and release", async t => {
   const page = await openPanel(t);
   const trim = page.getByRole("slider", { name: "Master trim" });
@@ -129,8 +173,7 @@ test("A permitted widget writes its own relative outputs only after explicit liv
   const scene = page.getByRole("button", { name: "Soundcheck" });
   await scene.click();
   assert.deepEqual(await page.evaluate(() => writes), []);
-  await page.getByRole("button", { name: "Read DSP values" }).click();
-  await page.locator("[data-surface-enable]").click();
+  await beginLive(page);
   assert.equal(await trim.inputValue(), "1");
   await trim.evaluate(node => {
     node.value = 2;
@@ -155,8 +198,7 @@ test("A permitted widget writes its own relative outputs only after explicit liv
 
 test("A device change clears live enable and an unavailable sample clears the reading", async t => {
   const page = await openPanel(t, "player", "de");
-  await page.locator("[data-surface-capture]").click();
-  await page.locator("[data-surface-enable]").click();
+  await beginLive(page);
   await page.getByText("Live-Steuerung aktiv").waitFor();
   await page.evaluate(() => { switchDSP(); loseReading(); });
   assert.equal(await page.locator("[data-surface-disable]").isVisible(), false);
@@ -169,8 +211,7 @@ test("A device change clears live enable and an unavailable sample clears the re
 test("A preflight rejection keeps live enabled and restores the last confirmed position", async t => {
   const page = await openPanel(t);
   const trim = page.getByRole("slider", { name: "Master trim" });
-  await page.locator("[data-surface-capture]").click();
-  await page.locator("[data-surface-enable]").click();
+  await beginLive(page);
   await page.evaluate(() => { window.rejectWidget = true; });
   await trim.fill("2");
   await page.getByText("Surface changes verified").waitFor();
@@ -189,77 +230,107 @@ test("A preflight rejection keeps live enabled and restores the last confirmed p
 
 test("The editor saves multiple surfaces and exchanges their configuration as JSON", async t => {
   const page = await openPanel(t, "library");
-  const select = page.locator("[data-surface-library-select]");
+  const editor = page.getByRole("dialog", { name: "UI editor" });
   await page.getByRole("button", { name: "New surface" }).click();
-  await page.getByText("Edit surface", { exact: true }).click();
-  await page.getByLabel("Surface name").fill("Local test");
-  await page.getByRole("button", { name: "Save layout" }).click();
-  await page.getByRole("button", { name: "Use Fader profile" }).click();
-  await page.getByLabel("Element label").fill("Custom master");
-  await page.getByRole("button", { name: "Add element" }).click();
-  await page.getByRole("slider", { name: "Custom master" }).waitFor();
-  await page.getByLabel("Scene name").fill("Quiet");
-  await page.getByLabel("master position").fill("-2.05");
-  await page.getByRole("button", { name: "Add scene" }).click();
-  await page.getByLabel("Element type").selectOption("button");
-  await page.getByLabel("Button action").selectOption("scene");
-  await page.getByLabel("Element label").fill("Recall quiet");
-  await page.getByRole("button", { name: "Add element" }).click();
-  await page.getByRole("button", { name: "Move Recall quiet earlier" }).click();
-  const widgets = page.locator("[data-surface-widget]");
-  assert.equal(await widgets.first().innerText(), "Recall quiet");
-  await page.getByRole("button", { name: "Recall quiet", exact: true }).click();
-  assert.equal(await page.getByRole("slider", { name: "Custom master" }).inputValue(), "-2.05");
+  await editor.getByText("Surface layout", { exact: true }).click();
+  await editor.getByLabel("Surface name").fill("Local test");
+  await editor.getByRole("button", { name: "Save layout" }).click();
+  await editor.getByText("Bindings", { exact: true }).click();
+  await editor.getByRole("button", { name: "Use Fader profile" }).click();
+  await editor.getByLabel("Element label").fill("Custom master");
+  await editor.getByRole("button", { name: "Add element" }).click();
+  const master = editor.getByRole("slider", { name: "Custom master" });
+  await master.waitFor();
+  const originalId = await master.locator("..").getAttribute("data-surface-widget");
+  await editor.getByRole("button", { name: "Edit Custom master" }).click();
+  await editor.getByLabel("Column span").fill("2");
+  await editor.getByRole("button", { name: "Save element" }).click();
+  assert.equal(await master.locator("..").getAttribute("data-surface-widget"), originalId);
+  assert.match(await master.locator("..").getAttribute("style"), /--surface-span:\s*2/);
+  await editor.getByRole("button", { name: "Cancel edit" }).click();
+  await editor.getByText("Scenes", { exact: true }).click();
+  await editor.getByLabel("Scene name").fill("Quiet");
+  await editor.getByLabel("master position").fill("-2.05");
+  await editor.getByRole("button", { name: "Add scene" }).click();
+  await editor.getByLabel("Element type").selectOption("button");
+  await editor.getByLabel("Button action").selectOption("scene");
+  await editor.getByLabel("Element label").fill("Recall quiet");
+  await editor.getByRole("button", { name: "Add element" }).click();
+  await editor.getByRole("button", { name: "Edit Recall quiet" }).click();
+  await editor.getByRole("button", { name: "Move Recall quiet earlier" }).click();
+  const widgets = editor.locator("[data-surface-widget]");
+  await widgets.first().getByRole("button", { name: "Recall quiet", exact: true }).click();
+  assert.equal(await master.inputValue(), "-2.05");
+  assert.equal(await editor.getByRole("button", { name: "Read DSP values" }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => [captures, writes]), [0, []]);
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "house.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(surface)),
   });
-  await select.selectOption("house");
-  await page.getByRole("slider", { name: "Master trim" }).waitFor();
-  await page.getByText("Surface JSON", { exact: true }).click();
-  const json = page.getByRole("textbox", { name: "Surface JSON" });
+  await cardNamed(page, "House").getByRole("button", { name: "Edit" }).click();
+  await editor.getByRole("slider", { name: "Master trim" }).waitFor();
+  await editor.getByText("Surface JSON", { exact: true }).click();
+  const json = editor.getByRole("textbox", { name: "Surface JSON" });
   const reference = await json.inputValue();
   await json.fill("{");
   assert.equal(await json.getAttribute("data-surface-draft"), "");
-  await page.getByRole("button", { name: "Load JSON", exact: true }).click();
+  await editor.getByRole("button", { name: "Load JSON", exact: true }).click();
   assert.equal(await json.getAttribute("aria-invalid"), "true");
-  await page.getByRole("slider", { name: "Master trim" }).waitFor();
+  await editor.getByRole("slider", { name: "Master trim" }).waitFor();
   const [download] = await Promise.all([
-    page.waitForEvent("download"), page.getByRole("button", { name: "Download JSON" }).click(),
+    page.waitForEvent("download"), editor.getByRole("button", { name: "Download JSON" }).click(),
   ]);
   assert.equal(JSON.parse(await fs.readFile(await download.path(), "utf8")).id, "house");
   await json.fill(reference);
   assert.equal(await json.getAttribute("data-surface-draft"), null);
   await json.fill(reference.trimEnd());
   assert.equal(await json.getAttribute("data-surface-draft"), "");
-  await page.getByRole("button", { name: "Load JSON", exact: true }).click();
+  await editor.getByRole("button", { name: "Load JSON", exact: true }).click();
   assert.equal(await json.getAttribute("data-surface-draft"), null);
   await page.evaluate(() => remount());
-  await select.selectOption({ label: "Local test" });
-  await page.getByRole("slider", { name: "Custom master" }).waitFor();
-  assert.deepEqual(await page.evaluate(() => writes), []);
+  await cardNamed(page, "Local test").getByRole("button", { name: "Open control window" }).click();
+  await page.getByRole("dialog", { name: "Local test" }).getByRole("slider", { name: "Custom master" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [captures, writes]), [0, []]);
 });
 
 test("Local deletion persists only the confirmed selection and preserves it when storage fails", async t => {
   const page = await openPanel(t, "library");
-  const select = page.locator("[data-surface-library-select]");
+  const editor = page.getByRole("dialog", { name: "UI editor" });
   await page.getByRole("button", { name: "New surface" }).click();
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
   await page.getByRole("button", { name: "Load example" }).click();
-  const remove = page.getByRole("button", { name: "Delete surface" });
+  await cardNamed(page, "Soundcheck surface").getByRole("button", { name: "Edit" }).click();
+  await editor.getByText("Surface JSON", { exact: true }).click();
+  const remove = editor.getByRole("button", { name: "Delete surface" });
   page.once("dialog", dialog => dialog.dismiss());
   await remove.click();
-  assert.equal(await select.locator("option").count(), 2);
+  await editor.getByRole("heading", { name: "Edit Soundcheck surface" }).waitFor();
   await page.evaluate(() => {
     window.writeSurfaces = Storage.prototype.setItem;
     Storage.prototype.setItem = () => { throw new Error("Write failed"); };
   });
   page.once("dialog", dialog => dialog.accept());
   await remove.click();
-  await page.getByText("Could not delete the surface from this browser.").waitFor();
-  assert.equal(await select.locator("option").count(), 2);
+  await editor.getByText("Could not delete the surface from this browser.").waitFor();
   await page.evaluate(() => { Storage.prototype.setItem = window.writeSurfaces; });
   page.once("dialog", dialog => dialog.accept());
   await remove.click();
   await page.evaluate(() => remount());
-  assert.deepEqual(await select.locator("option").allTextContents(), ["Untitled surface"]);
+  assert.deepEqual(await page.locator("[data-surface-id] h3").allTextContents(), ["Untitled surface"]);
   assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+test("The combined template trims gain and one limiter together and adjusts all available limiters separately", async t => {
+  const page = await openPanel(t, "library");
+  await page.getByRole("button", { name: "Gain and limiter template" }).click();
+  await cardNamed(page, "Gain and limiter").getByRole("button", { name: "Open control window" }).click();
+  await beginLive(page);
+  await page.getByRole("slider", { name: "Gain and limiter", exact: true }).fill("-3");
+  await page.waitForFunction(() => writes.length === 1);
+  await page.getByRole("slider", { name: "All limiters" }).fill("-2");
+  await page.waitForFunction(() => writes.length === 2);
+  assert.deepEqual(await page.evaluate(() => writes), [
+    { widgetId: "linked-trim", values: [-15, -15] },
+    { widgetId: "limiter-trim", values: [-17, -14] },
+  ]);
 });

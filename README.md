@@ -15,8 +15,10 @@ the device identifies it and shows unknown occupancy when a host supplies only s
 and apply the resulting offsets to DSP gain and limiter thresholds. Profiles can be edited
 and moved between consoles as JSON. [Fader profiles and a reusable example](docs/fader-mappings.md)
 
-**Common → Control surfaces** lets you arrange faders, buttons and displays in a grid.
-Save multiple layouts, recall named scenes and import or export each surface as JSON.
+**Common → Control surfaces** opens the surface library. Use **Edit** to arrange
+faders, buttons and displays in a grid. Use **Open control window** to run a
+saved surface in a dedicated view. In the editor you can manage scenes and
+bindings, or import and export the complete surface as JSON.
 [Surface JSON and example](docs/surface-layout.md)
 
 In **PEQ**, the graph previews the response while you drag a point. Release it to send

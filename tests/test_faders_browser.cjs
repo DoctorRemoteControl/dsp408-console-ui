@@ -281,12 +281,14 @@ test("the console surface tab shows host metering and sends an explicitly enable
   await page.locator('#connection[data-state="online"]').waitFor();
   await page.locator("#nav-surfaces").click();
   await page.locator("#view-surfaces").getByRole("button", {name: "Load example", exact: true}).click();
+  await page.getByRole("button", {name: "Open control window", exact: true}).click();
   const meter = page.locator('[data-surface-widget="level"] meter');
   await meter.waitFor();
   assert.equal(await meter.evaluate(element => element.value), -22);
   const scene = page.locator('[data-surface-scene="soundcheck"]');
   await scene.click();
   assert.deepEqual(await page.evaluate(() => writes), []);
+  await page.locator("[data-surface-tools-toggle]").click();
   await page.locator("[data-surface-capture]").click();
   await page.locator("[data-surface-enable]").click();
   await scene.click();
