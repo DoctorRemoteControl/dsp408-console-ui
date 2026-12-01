@@ -48,7 +48,9 @@
       "properties": {
         "id": { "$ref": "#/$defs/id" },
         "label": { "$ref": "#/$defs/label" },
-        "span": { "type": "integer", "minimum": 1, "maximum": 6, "default": 1 }
+        "span": { "type": "integer", "minimum": 1, "maximum": 6, "default": 1 },
+        "icon": { "enum": ["channel", "button", "meters", "indicator", "value", "gain", "limiter",
+          "speaker", "mute", "recall", "power", "routing", "link"] }
       },
       "oneOf": [
         {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { compileSurface, SurfaceError } from "../web/surface-layout.js";
+import { compileSurface, SurfaceError, surfaceIconLabels } from "../web/surface-layout.js";
 
 const profile = (nodes = [], bindings = []) => ({ version: 1, name: "System levels", nodes, bindings });
 const fader = (id = "level") => ({ id, type: "fader", min: -12, max: 6, initial: -3 });
@@ -36,6 +36,17 @@ test("normalizes layout defaults and keeps opaque node IDs and partial scene val
   assert.equal(compiled.requiredDevice, null);
   assert.deepEqual(compiled.channels, []);
   assert.deepEqual(compiled.policy, []);
+});
+
+test("tile icons round trip without changing bindings and reject unsupported names", async () => {
+  const plain = surface({ profile: profile([fader()], [binding()]), widgets: [slider] });
+  const decorated = surface({ ...plain, widgets: [{ ...slider, icon: "limiter" }] });
+  const compiled = compileSurface(decorated);
+  assert.equal(compiled.widgets[0].icon, "limiter");
+  assert.deepEqual(compiled.policy, compileSurface(plain).policy);
+  rejects(surface({ ...plain, widgets: [{ ...slider, icon: "unknown" }] }), "invalid-value", "widgets[0].icon");
+  const schema = JSON.parse(await readFile(new URL("../docs/surface-layout.schema.json", import.meta.url), "utf8"));
+  assert.deepEqual(schema.$defs.widget.properties.icon.enum, Object.keys(surfaceIconLabels));
 });
 
 test("derives writes through both branches and the boolean condition, with widget-specific absolute bounds", () => {

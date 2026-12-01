@@ -181,6 +181,28 @@ test("An empty surface can gain a fader and two DSP targets through the editor b
   assert.deepEqual((await page.evaluate(() => writes))[0].values, [-15, -15]);
 });
 
+test("A chosen tile icon appears in preview and follows the saved control into the operating window", async t => {
+  const page = await openPanel(t, "library");
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByRole("button", { name: "Add fader", exact: true }).click();
+  const tile = editor.locator("[data-surface-widget]");
+  const icon = editor.getByLabel("Tile icon");
+  await icon.selectOption("indicator");
+  await tile.locator('[data-icon="indicator"]').waitFor();
+  await icon.selectOption("none");
+  await tile.locator('[data-icon="indicator"]').waitFor({ state: "detached" });
+  await icon.selectOption("limiter");
+  await editor.getByRole("button", { name: "Save surface", exact: true }).click();
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await page.evaluate(() => remount());
+  await cardNamed(page, "Untitled surface").getByRole("button", { name: "Open control window" }).click();
+  const workspace = page.getByRole("dialog", { name: "Untitled surface" });
+  await workspace.locator('[data-surface-widget] [data-icon="limiter"]').waitFor();
+  await workspace.getByRole("slider", { name: "Fader", exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [captures, writes]), [0, []]);
+});
+
 test("Saving surfaces requires valid visible field values", async t => {
   const page = await openPanel(t, "library");
   await page.getByRole("button", { name: "New surface" }).click();

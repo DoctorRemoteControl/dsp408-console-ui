@@ -18,6 +18,8 @@ Each object has `version` (the integer `1`), `id`, `name`, `profile`, `widgets` 
 
 Each widget has `id`, `type`, `label` and an optional `span` from 1 to the grid width. The default span is 1. List order determines placement.
 
+Select **Tile icon** to put a symbol next to a tile's label in the preview and control window. Saved layouts include the optional `icon` name, for example `"icon": "mute"` on a mute button. Omit `icon` for a text label alone. The [JSON schema](surface-layout.schema.json) lists the available icon names.
+
 | Widget `type` | Additional fields | Behavior |
 | --- | --- | --- |
 | `fader` | `control`, the ID of a `fader` node | Changes a virtual fader |
