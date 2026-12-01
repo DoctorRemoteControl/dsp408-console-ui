@@ -16,9 +16,10 @@ and apply the resulting offsets to DSP gain and limiter thresholds. Profiles can
 and moved between consoles as JSON. [Fader profiles and a reusable example](docs/fader-mappings.md)
 
 **Common → Control surfaces** opens the surface library. Use **Edit** to arrange
-faders, buttons and displays in a grid. Use **Open control window** to run a
-saved surface in a dedicated view. In the editor you can manage scenes and
-bindings, or import and export the complete surface as JSON.
+faders, buttons and displays in a grid and set DSP targets directly for each fader.
+Preview changes in the editor and select **Save surface** to update the library.
+Use **Open control window** to run a saved surface in a dedicated view. The
+menu on each library card offers duplication, JSON export and deletion.
 [Surface JSON and example](docs/surface-layout.md)
 
 In **PEQ**, the graph previews the response while you drag a point. Release it to send

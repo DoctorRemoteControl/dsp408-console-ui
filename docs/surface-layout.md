@@ -2,7 +2,11 @@
 
 Export a surface as JSON to reuse its layout, virtual fader profile and named scenes in another console. In the example, the **Master** fader changes the gain on `Out1`, **Night limiter** shifts its limiter threshold by −6 dB, and **Quiet scene** sets both virtual controls. [Example surface](surface-example.json) · [JSON schema](surface-layout.schema.json)
 
-Open the library under **Common → Control surfaces**. In the **UI editor**, select a tile in the preview to edit its properties, change its width or move it within the grid. The preview uses sample values and simulates fader and scene changes. The **Gain and limiter template** provides a linked trim for gain and one limiter, a second trim for all supported output limiters, and displays for the affected channel. When created offline the template includes all eight outputs. Check the bindings if your DSP exposes fewer outputs.
+Open the library under **Common → Control surfaces**. Select **New surface** to start a draft. In the **UI editor**, add a tile and select it in the preview to edit its properties, change its width or move it within the grid. The preview uses sample values and simulates fader and scene changes. Select **Save surface** to make the draft available in the library. Each saved surface has a menu with actions to duplicate, export and delete it.
+
+A new fader has its own virtual control. Under **DSP targets**, choose a channel and parameter and select **Add DSP target**. For example, add **Out1 → Gain** and **Out1 → Limiter threshold** to make one fader adjust both. If a target is already mapped to a different fader, **Add offsets** combines the contributions after you confirm. **Advanced** provides the full graph editor and profile JSON.
+
+The **Gain and limiter template** provides a linked trim for gain and one limiter, a second trim for all supported output limiters, and displays for the affected channel. When created offline the template includes all eight outputs. Check the bindings if your DSP exposes fewer outputs.
 
 **Open control window** fills the app window with the selected surface. Switch surfaces, read the DSP values, enable live control or enter browser fullscreen from the tools menu. Closing the window or switching to a different surface ends its live session.
 
