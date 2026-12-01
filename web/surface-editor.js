@@ -325,7 +325,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   }
 
   return {
-    update() {
+    update({ resetBindings = false } = {}) {
       const current = compiled();
       section.hidden = !current;
       if (!current) {
@@ -338,7 +338,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
         surfaceId = current.surface.id;
         widgetId = undefined;
         resetProfile();
-      } else if (!hasDraft()) resetProfile();
+      } else if (resetBindings || !hasDraft()) resetProfile();
       name.field.value = current.surface.name;
       columns.field.value = current.surface.columns;
       showWidget(current.widgets.find(widget => widget.id === widgetId));

@@ -320,6 +320,44 @@ test("Local deletion persists only the confirmed selection and preserves it when
   assert.deepEqual(await page.evaluate(() => writes), []);
 });
 
+test("Replacing a surface's JSON discards its pending bindings draft only after validation", async t => {
+  const page = await openPanel(t, "library");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "house.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(surface)),
+  });
+  await cardNamed(page, "House").getByRole("button", { name: "Edit" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByText("Bindings", { exact: true }).click();
+  const bindings = editor.getByRole("textbox", { name: "Fader profile JSON" });
+  const draft = JSON.stringify({ ...surface.profile, name: "Unapplied bindings" });
+  await bindings.fill(draft);
+  await editor.getByText("Surface JSON", { exact: true }).click();
+  const document = editor.getByRole("textbox", { name: "Surface JSON" });
+  const load = editor.getByRole("button", { name: "Load JSON", exact: true });
+  await document.fill("{");
+  page.once("dialog", dialog => dialog.accept());
+  await load.click();
+  assert.equal(await bindings.inputValue(), draft);
+  await document.fill(JSON.stringify({ ...surface, profile: { ...surface.profile, name: "Replacement" } }));
+  page.once("dialog", dialog => dialog.accept());
+  await load.click();
+  assert.equal(JSON.parse(await bindings.inputValue()).name, "Replacement");
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await editor.waitFor({ state: "hidden" });
+});
+
+test("Closing the editor after discarding its JSON draft clears the unsaved marker", async t => {
+  const page = await openPanel(t, "library");
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByText("Surface JSON", { exact: true }).click();
+  await editor.getByRole("textbox", { name: "Surface JSON" }).fill("{");
+  page.once("dialog", dialog => dialog.accept());
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await editor.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("[data-surface-draft]").count(), 0);
+});
+
 test("The combined template trims gain and one limiter together and adjusts all available limiters separately", async t => {
   const page = await openPanel(t, "library");
   await page.getByRole("button", { name: "Gain and limiter template" }).click();

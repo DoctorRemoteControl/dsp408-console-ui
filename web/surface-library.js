@@ -181,7 +181,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     pending.clear();
   }
 
-  function render() {
+  function render({ resetBindings = false } = {}) {
     empty.hidden = profiles.size > 0;
     cards.hidden = !profiles.size;
     cards.replaceChildren(...Array.from(profiles.values(), entry => {
@@ -206,7 +206,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       textarea.removeAttribute("aria-invalid");
     }
     markDraft();
-    editor.update();
+    editor.update({ resetBindings });
   }
 
   function select(entry) {
@@ -259,6 +259,9 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     const id = current?.surface.id;
     editor?.destroy();
     editor = undefined;
+    textarea.value = reference;
+    textarea.removeAttribute("aria-invalid");
+    markDraft();
     if (!editorWindow.open) return;
     editorWindow.close();
     restoreFocus(id, "edit");
@@ -278,7 +281,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       } catch {
         report("error", t("Could not save this surface in the browser. Download the JSON to keep it."));
       }
-      render();
+      render({ resetBindings: replaceJson });
       return true;
     } catch (error) {
       report("error", error.message);
