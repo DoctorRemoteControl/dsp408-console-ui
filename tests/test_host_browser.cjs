@@ -72,7 +72,7 @@ test("standalone hosts select their device, show its physical channels and use t
   await page.locator('.mute-state[data-icon="speaker"]:visible').first().waitFor();
   await page.locator("#nav-delay").waitFor();
   assert.deepEqual(await page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id)),
-    ["nav-overview","nav-faders","nav-delay"]);
+    ["nav-overview","nav-faders","nav-surfaces","nav-delay"]);
   assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge", "Assistent"]);
   await selectChannel(page, "Out4");
   assert.equal(await page.locator("[data-channel-tab]:visible").count(), 4);

@@ -32,6 +32,7 @@ function fixture({ firmware = "FIR408 V0113P", cached = false } = {}) {
     async request(op, options) {
       if (!options) return readStructured(op);
       assert.equal(options.faderBinding, true);
+      fake.lastWidget = options.widgetId;
       fake.beforeDispatch?.();
       options.validateFaderBinding();
       await fake.paceWrite?.(options.signal);
@@ -86,6 +87,27 @@ test("uses the reviewed revision for each gain and lowers channels before raisin
   assert.equal(result.suspended, false);
   assert.equal((await runtime.apply(targets)).entries[0].state, "unchanged");
   assert.equal(writes.length, 2);
+});
+
+test("preflights all changed targets against the selected widget before sending a surface batch", async () => {
+  const fake = fixture();
+  const { runtime, writes } = fake;
+  const targets = [gain("Out1", -2), gain("Out2", -2)];
+  await runtime.capture(targets);
+  const allowed = [{ channel: "Out1", operation: "gain", min: -35, max: -15 }];
+  const denied = await runtime.apply(targets, { widgetId: "master", targetLimits: allowed });
+  assert.equal(denied.suspended, false);
+  assert.ok(denied.error);
+  assert.deepEqual(writes, []);
+  const rejected = await runtime.apply(targets, { widgetId: "master", targetLimits: [...allowed,
+    {channel: "Out2", operation: "gain", min: -7.9, max: 0}] });
+  assert.ok(rejected.error);
+  assert.deepEqual(writes, []);
+  const accepted = await runtime.apply(targets, { widgetId: "master", targetLimits: [...allowed,
+    {channel: "Out2", operation: "gain", min: -15, max: 0}] });
+  assert.equal(accepted.error, undefined);
+  assert.equal(writes.length, 2);
+  assert.equal(fake.lastWidget, "master");
 });
 
 test("preserves every limiter companion field across firmware layouts and uses actual threshold steps", async () => {

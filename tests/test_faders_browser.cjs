@@ -272,3 +272,22 @@ async function expectOfflinePreview(page) {
   assert.match(rows[1], /[-−]2/);
   assert.equal(await page.locator('[data-fader-mode="live"]').count(), 0);
 }
+
+test("the console surface tab shows host metering and sends an explicitly enabled scene", async context => {
+  const page = await openConsole(context, true);
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-surfaces").click();
+  await page.locator("#view-surfaces").getByRole("button", {name: "Load example", exact: true}).click();
+  const meter = page.locator('[data-surface-widget="level"] meter');
+  await meter.waitFor();
+  assert.equal(await meter.evaluate(element => element.value), -22);
+  const scene = page.locator('[data-surface-scene="soundcheck"]');
+  await scene.click();
+  assert.deepEqual(await page.evaluate(() => writes), []);
+  await page.locator("[data-surface-capture]").click();
+  await page.locator("[data-surface-enable]").click();
+  await scene.click();
+  await page.waitForFunction(() => window.writes.length === 1);
+  assert.deepEqual(await page.evaluate(() => writes.map(({operation, channel, value}) => [operation, channel, value])),
+    [["gain", "Out1", "-12"]]);
+});

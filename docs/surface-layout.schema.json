@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DSP408 control surface, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "name", "profile", "widgets", "scenes"],
+  "properties": {
+    "version": { "const": 1 },
+    "id": { "$ref": "#/$defs/id" },
+    "name": { "$ref": "#/$defs/label" },
+    "columns": { "type": "integer", "minimum": 1, "maximum": 6, "default": 2 },
+    "profile": { "$ref": "fader-profile.schema.json" },
+    "widgets": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/widget" } },
+    "scenes": { "type": "array", "maxItems": 64, "items": { "$ref": "#/$defs/scene" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,23}(?![\\s\\S])" },
+    "label": {
+      "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S",
+      "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]" }
+    },
+    "control": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}(?![\\s\\S])" },
+    "channel": { "type": "string", "pattern": "^(?:In[A-D]|Out[1-8])(?![\\s\\S])" },
+    "output": { "type": "string", "pattern": "^Out[1-8](?![\\s\\S])" },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gain": {
+          "type": "object", "additionalProperties": false, "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "number", "minimum": -60, "maximum": 12 },
+            "max": { "type": "number", "minimum": -60, "maximum": 12 }
+          }
+        },
+        "limiter-threshold": {
+          "type": "object", "additionalProperties": false, "required": ["min", "max"],
+          "properties": {
+            "min": { "type": "number", "minimum": -90, "maximum": 20 },
+            "max": { "type": "number", "minimum": -90, "maximum": 20 }
+          }
+        }
+      }
+    },
+    "widget": {
+      "type": "object",
+      "required": ["id", "type", "label"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "label": { "$ref": "#/$defs/label" },
+        "span": { "type": "integer", "minimum": 1, "maximum": 6, "default": 1 }
+      },
+      "oneOf": [
+        {
+          "required": ["control"],
+          "properties": {
+            "type": { "const": "fader" },
+            "control": { "$ref": "#/$defs/control" },
+            "limits": { "$ref": "#/$defs/limits" }
+          }
+        },
+        {
+          "required": ["control"],
+          "properties": {
+            "type": { "const": "button" },
+            "control": { "$ref": "#/$defs/control" },
+            "limits": { "$ref": "#/$defs/limits" }
+          }
+        },
+        {
+          "required": ["scene"],
+          "properties": {
+            "type": { "const": "button" },
+            "scene": { "$ref": "#/$defs/id" },
+            "limits": { "$ref": "#/$defs/limits" }
+          }
+        },
+        {
+          "required": ["channel"],
+          "properties": { "type": { "const": "meter" }, "channel": { "$ref": "#/$defs/channel" } }
+        },
+        {
+          "required": ["source"],
+          "properties": { "type": { "const": "indicator" }, "source": { "const": "online" } }
+        },
+        {
+          "required": ["source", "channel"],
+          "properties": {
+            "type": { "const": "indicator" }, "source": { "const": "clip" }, "channel": { "$ref": "#/$defs/channel" }
+          }
+        },
+        {
+          "required": ["parameter", "channel"],
+          "properties": {
+            "type": { "const": "value" }, "parameter": { "const": "gain" }, "channel": { "$ref": "#/$defs/channel" }
+          }
+        },
+        {
+          "required": ["parameter", "channel"],
+          "properties": {
+            "type": { "const": "value" }, "parameter": { "const": "limiter-threshold" }, "channel": { "$ref": "#/$defs/output" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "scene": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "values"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/label" },
+        "values": {
+          "type": "object",
+          "maxProperties": 512,
+          "propertyNames": { "$ref": "#/$defs/control" },
+          "additionalProperties": {
+            "anyOf": [{ "type": "boolean" }, { "type": "number", "minimum": -1000000, "maximum": 1000000 }]
+          }
+        }
+      }
+    }
+  }
+}

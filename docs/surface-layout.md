@@ -1,0 +1,27 @@
+# Control surfaces
+
+Export a surface as JSON to reuse its layout, virtual fader profile and named scenes in another console. In the example, the **Master** fader changes the gain on `Out1`, **Night limiter** shifts its limiter threshold by −6 dB, and **Quiet scene** sets both virtual controls. [Example surface](surface-example.json) · [JSON schema](surface-layout.schema.json)
+
+## JSON version 1
+
+Each object has `version` (the integer `1`), `id`, `name`, `profile`, `widgets` and `scenes`. The optional `columns` sets the grid width from 1 to 6 and defaults to 2. A layout can contain up to 64 widgets and 64 scenes. Surface, widget and scene IDs start with a lowercase ASCII letter or digit and use up to 24 lowercase letters, digits or hyphens. Widget and scene IDs are unique within their respective lists. Keep widget IDs stable when editing a C50 published surface because assignments name individual widgets.
+
+`profile` is a [virtual fader profile](fader-mappings.md). Its node IDs follow the profile's own syntax. All bindings address the selected DSP. A profile can combine `@selected` with one exact device ID, in which case that device must be selected. A channel can have one binding per parameter.
+
+Each widget has `id`, `type`, `label` and an optional `span` from 1 to the grid width. The default span is 1. List order determines placement.
+
+| Widget `type` | Additional fields | Behavior |
+| --- | --- | --- |
+| `fader` | `control`, the ID of a `fader` node | Changes a virtual fader |
+| `button` | `control`, the ID of a `switch` node, or `scene`, the ID of a scene | Toggles a switch or applies a scene |
+| `meter` | `channel` | Shows its signal level |
+| `indicator` | `source` equal to `online`, or `source` equal to `clip` with a `channel` | Shows connection or channel clipping status |
+| `value` | `channel` and `parameter` equal to `gain` or `limiter-threshold` | Shows a current setting |
+
+Channel IDs are `InA` to `InD` and `Out1` to `Out8`. Limiter thresholds are available on outputs. Names and labels contain up to 128 printable characters.
+
+A scene contains `id`, `name` and `values`. Each `values` key names a virtual fader or switch, with a number within that fader's range or a Boolean value for a switch. When triggered, a scene changes the listed positions and preserves the other current virtual positions.
+
+Faders and buttons can set `limits` with `gain` or `limiter-threshold` entries, each an object with `min` and `max`. These are absolute DSP values in dB. Defaults are −60 to +12 dB for gain and −90 to +20 dB for limiter thresholds. A widget can apply values only to settings connected through its virtual controls and the profile graph. A write also has to satisfy the DSP's own supported range. Capture, review and enable live operation before using controls on the DSP.
+
+The console checks references, types, duplicate IDs, linked expressions, scene position ranges and the relationship between `span` and `columns` when loading a surface. JSON export contains configuration. Live positions and captured DSP settings belong to the running session.
