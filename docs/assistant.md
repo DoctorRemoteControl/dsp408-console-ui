@@ -88,6 +88,18 @@ Start and pair the companion as described above. The MCP process reads the same 
 
 The review shows the current and proposed curves, including the other pass on the selected channel. **Apply** in the console sends a reviewed proposal using the current device’s write path. The console checks capabilities, link state and the snapshot again, then reports the DSP readback. Device frequency steps can affect the returned value. **Discard** closes the proposal. The enabled controls depend on firmware, connection and access rights.
 
+### Work with virtual faders
+
+In the built-in chat or from a paired MCP client, ask for a fader and its bindings. For example, ask for a master fader that lowers gain on Out1 through Out4 and lowers their limiter thresholds by half as much. The console validates the proposed JSON v1 profile and shows the previous and proposed bindings. **Apply** saves the profile to the same editor under **Common → Faders**. Review and saving leave the DSP settings untouched. [Fader profiles and a reusable example](fader-mappings.md)
+
+To move controls from chat or MCP, use the Assistant's live fader control button. It reads the current DSP settings as the baseline. You can then ask to set the master to −4 dB or turn on a switch. The console sends the mapped values using the selected DSP's supported write operations and reports verified, uncertain or unsent changes for each target. The permission is held by the console for the current profile and DSP. Changing either, detaching or disconnecting, or closing the console ends the permission. You can also revoke the permission in the Assistant.
+
+| Tool | Result |
+| --- | --- |
+| `dsp_read_fader_profile` | Current JSON profile, revision, virtual control values and ID of the active live permission |
+| `dsp_propose_fader_profile` | Validates `profile_json` and prepares a local review |
+| `dsp_set_fader` | Sets one `control_id` to a number or Boolean for the current `profile_revision` and `grant_id`, then returns target readbacks |
+
 ### Use MCP with the browser closed
 
 Install the independent Python host into the same virtual environment, for example with `/absolute/path/to/venv/bin/python -m pip install /absolute/path/to/dsp408-console-tkinter`. Install Node.js 22.12 or later on PATH for the shared JavaScript tool handler. Add one of these argument sequences to the stdio command.

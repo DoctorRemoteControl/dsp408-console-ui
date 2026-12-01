@@ -53,11 +53,12 @@ function fixture() {
   return { state, device: createAssistantDevice(driver) };
 }
 
-test("MCP catalog exposes two strict reads and a proposal with bounded arguments", async () => {
+test("the shared assistant catalog exposes only the intended reads, proposals and fader command", async () => {
   const content = await readFile(new URL("../web/assistant-tools.json", import.meta.url), "utf8").catch(() => "");
   assert.ok(content, "shared JSON tool catalog exists");
   const tools = JSON.parse(content);
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ["dsp_propose_crossover", "dsp_read_crossovers", "dsp_status"]);
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ["dsp_propose_crossover", "dsp_propose_fader_profile",
+    "dsp_read_crossovers", "dsp_read_fader_profile", "dsp_set_fader", "dsp_status"]);
   for (const {inputSchema} of tools) {
     assert.equal(inputSchema.type, "object");
     assert.equal(inputSchema.additionalProperties, false);
@@ -68,6 +69,9 @@ test("MCP catalog exposes two strict reads and a proposal with bounded arguments
   assert.equal(properties.frequency_hz.minimum, 19.686266);
   assert.equal(properties.frequency_hz.maximum, 20160);
   assert.ok(properties.mode.enum.includes("bw42") && !properties.mode.enum.includes("lr42"));
+  const fader = tools.find(tool => tool.name === "dsp_set_fader").inputSchema;
+  assert.deepEqual(fader.properties.value.anyOf.map(option => option.type), ["number", "boolean"]);
+  assert.deepEqual(fader.required.slice().sort(), ["control_id", "grant_id", "profile_revision", "value"]);
 });
 
 test("reads compact current channel names and IIR filters with the active signal path", async () => {

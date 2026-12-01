@@ -597,7 +597,8 @@ class EndpointTest(unittest.TestCase):
         self.assertIs(first["store"], False)
         self.assertEqual(
             {tool["name"] for tool in first["tools"]},
-            {"dsp_status", "dsp_read_crossovers", "dsp_propose_crossover"},
+            {"dsp_status", "dsp_read_crossovers", "dsp_propose_crossover",
+             "dsp_read_fader_profile", "dsp_propose_fader_profile", "dsp_set_fader"},
         )
         second_input = self.provider_inputs[1][1]["input"]
         self.assertTrue(any(i.get("type") == "reasoning" for i in second_input))
@@ -620,6 +621,8 @@ class EndpointTest(unittest.TestCase):
             "stale": "current",
             "invalid_arguments": "arguments",
             "proposal_pending": "discard",
+            "fader_permission_required": "enable fader control",
+            "fader_profile_changed": "revision",
             "device_error": "could not complete",
             "private diagnostic from host": "could not complete",
         }
@@ -637,6 +640,124 @@ class EndpointTest(unittest.TestCase):
         command = self.poll(session)
         self.post("result", {"session": session, "id": command["id"], "result": {"channels": []}})
         self.assertEqual(retry.result(), {"result": {"channels": []}})
+
+    def test_chat_dispatches_complete_local_profile_proposals_and_typed_fader_values(self):
+        session = self.attach()
+        profile = {"version": 1, "name": "House", "nodes": [], "bindings": []}
+        change = {"control_id": "master", "value": -1.5, "profile_revision": "rev-1", "grant_id": "grant-1"}
+        command_results = [
+            ("dsp_read_fader_profile", {}, {"profile": profile, "profile_revision": "rev-1", "grant_id": "grant-1"}),
+            ("dsp_propose_fader_profile", {"profile_json": json.dumps(profile) + " " * 5000}, {"proposal_id": "review"}),
+            ("dsp_set_fader", change, {"entries": [{"state": "confirmed"}], "suspended": False}),
+            ("dsp_set_fader", {**change, "control_id": "night", "value": False}, {"suspended": True}),
+        ]
+        for i, (name, args, _) in enumerate(command_results):
+            self.responses.append(self.call(name, json.dumps(args), f"call_{i}"))
+        self.responses.append(self.answer("DSP session suspended."))
+        pending = self.workers.submit(self.chat, session)
+        for name, args, result in command_results:
+            command = self.poll(session)
+            self.assertEqual((command["name"], command["arguments"]), (name, args))
+            self.post("result", {"session": session, "id": command["id"], "result": result})
+        self.assertEqual(pending.result()[2], {"text": "DSP session suspended."})
+        outputs = [i for i in self.provider_inputs[-1][1]["input"] if i.get("type") == "function_call_output"]
+        self.assertEqual([json.loads(i["output"]) for i in outputs], [r for _, _, r in command_results])
+        self.assertIn("suspended", self.provider_inputs[0][1]["instructions"])
+
+    def test_tool_rejects_non_scalar_out_of_range_and_extra_fader_arguments(self):
+        self.attach()
+        args = {"control_id": "master", "value": 0, "profile_revision": "rev-1", "grant_id": "grant-1"}
+        invalid = [{**args, "value": v} for v in (None, "0", {"master": 0}, [], 1000001)]
+        invalid += [{**args, "extra": True}, {**args, "control_id": "bad id"}, {**args, "control_id": "master\n"},
+                    {**args, "profile_revision": " "}, {**args, "grant_id": None},
+                    {name: value for name, value in args.items() if name != "grant_id"}]
+        for arguments in invalid:
+            self.assertEqual(self.request("tool", {"name": "dsp_set_fader", "arguments": arguments})[0], 400)
+
+    def test_paired_fader_command_reports_only_remaining_monotonic_time(self):
+        broker = self.server.broker
+        session = self.attach()
+        args = {"control_id": "master", "value": 0, "profile_revision": "rev-1", "grant_id": "grant-1"}
+        now = time.monotonic()
+        with mock.patch.object(service, "time", mock.Mock(monotonic=lambda: now)):
+            for delay, lease, expected in ((0.125, 3, 375), (0, 0.25, 250)):
+                broker.lease = lease
+                pending = self.workers.submit(self.post, "tool", {"name": "dsp_set_fader", "arguments": args})
+                with broker.condition:
+                    self.assertTrue(broker.condition.wait_for(lambda: broker.owner.commands, 1))
+                    now += delay
+                    job = broker.poll(session)
+                    self.assertEqual(job["expires_in_ms"], expected)
+                    broker.result({"session": session, "id": job["id"], "result": {}})
+                self.assertEqual(pending.result(), {"result": {}})
+
+    def test_paired_poll_skips_fader_command_that_expired_before_delivery(self):
+        broker = self.server.broker
+        session = self.attach()
+        args = {"control_id": "master", "value": 0, "profile_revision": "rev-1", "grant_id": "grant-1"}
+        broker.poll_timeout = 0
+        now = time.monotonic()
+        with mock.patch.object(service, "time", mock.Mock(monotonic=lambda: now)):
+            pending = self.workers.submit(self.request, "tool", {"name": "dsp_set_fader", "arguments": args})
+            with broker.condition:
+                self.assertTrue(broker.condition.wait_for(lambda: broker.owner.commands, 1))
+                now += 1
+                self.assertEqual(broker.poll(session), {})
+                broker.condition.notify_all()
+            self.assertEqual(pending.result()[0], 504)
+
+    def test_external_profile_proposal_refuses_saved_and_enabled_environment_credentials(self):
+        session = self.attach()
+        self.store.set('saved-"quoted"-placeholder')
+        self.settings(session, "set", scope="session", key="session-placeholder")
+        self.server.use_env_key = True
+        with mock.patch.dict(os.environ, {"OPENAI_API_KEY": "environment-placeholder"}):
+            for secret in (self.store.key, "environment-placeholder", "session-placeholder"):
+                profile = {"version": 1, "name": secret, "nodes": [], "bindings": []}
+                status, _, error = self.request("tool", {"name": "dsp_propose_fader_profile",
+                                                          "arguments": {"profile_json": json.dumps(profile)}})
+                self.assertEqual(status, 400)
+                self.assertNotIn(secret, json.dumps(error))
+        self.assertEqual(self.post("poll", {"session": session}), {})
+
+    def test_external_profile_proposal_keeps_its_owner_during_saved_key_lookup(self):
+        owner = self.attach()
+        started, resume = threading.Event(), threading.Event()
+
+        def lookup():
+            started.set()
+            self.assertTrue(resume.wait(2))
+            return None
+
+        proposal = {"name": "dsp_propose_fader_profile",
+                    "arguments": {"profile_json": '{"version":1,"name":"House","nodes":[],"bindings":[]}'}}
+        with mock.patch.object(self.store, "get", side_effect=lookup):
+            pending = self.workers.submit(self.request, "tool", proposal)
+            try:
+                self.assertTrue(started.wait(1))
+                self.post("detach", {"session": owner})
+                replacement = self.attach()
+            finally:
+                resume.set()
+            self.assertEqual(pending.result()[0], 409)
+        self.assertEqual(self.post("poll", {"session": replacement}), {})
+
+    def test_chat_refuses_to_store_credentials_in_a_profile_and_redacts_existing_profile_data(self):
+        session = self.attach()
+        secret = 'test-"quoted"-credential'
+        profile = {"version": 1, "name": secret, "nodes": [], "bindings": []}
+        self.responses.append(self.call("dsp_propose_fader_profile", json.dumps({"profile_json": json.dumps(profile)})))
+        self.assertGreaterEqual(self.chat(session, key=secret)[0], 400)
+        self.assertEqual(len(self.provider_inputs), 1)
+        self.assertEqual(self.post("poll", {"session": session}), {})
+
+        self.responses.extend([self.call("dsp_read_fader_profile"), self.answer("Ready.")])
+        pending = self.workers.submit(self.chat, session, key=secret)
+        command = self.poll(session)
+        self.post("result", {"session": session, "id": command["id"], "result": {"profile": profile}})
+        self.assertEqual(pending.result()[0], 200)
+        output = json.loads(self.provider_inputs[-1][1]["input"][-1]["output"])
+        self.assertEqual(output["profile"]["name"], "[redacted]")
 
     def test_model_can_recover_from_tool_refusal_without_exposing_device_diagnostics(self):
         session = self.attach()

@@ -9,6 +9,27 @@ const proposal = {
   filters: { hp: { frequency_hz: 261.8235307051557, mode: "bw12" }, lp: { frequency_hz: 2900, mode: "bs18" } },
   original: { frequency_hz: 261.8235307051557, mode: "bw12" }, desired: { frequency_hz: 120, mode: "lr24" },
 };
+const initialRevision = "00000000000000000000000000000001";
+const grantId = "00000000000000000000000000000002";
+const faderCommand = { name: "dsp_set_fader", expires_in_ms: 25000,
+  arguments: { control_id: "new-fader", value: -2, profile_revision: initialRevision, grant_id: grantId } };
+const faderProposal = {
+  proposal_id: "fader-proposal-1", profile: { version: 1, name: "Monitor" }, previous_name: "Stage", profile_revision: initialRevision,
+  targets: [{ deviceId: "@selected", channel: "Out2", parameter: "gain",
+    current: { source: "old-fader", default_value: -3, offset: 0 },
+    proposed: { source: "new-fader", default_value: 0, offset: 0, example: { control_id: "new-fader", value: -2, offset: -2 } } }],
+};
+const faderResult = {
+  control_id: "new-fader", value: -2, profile_revision: initialRevision, suspended: true,
+  error: "The console could not complete the DSP tool.", error_code: "device_error",
+  entries: [
+    { source: "new-fader", deviceId: "test-dsp", channel: "Out2", parameter: "gain",
+      offset: -2, baseline: -3, requested: -5, current: -5, state: "confirmed" },
+    { source: "new-fader", deviceId: "test-dsp", channel: "Out3", parameter: "limiter-threshold",
+      offset: -2, baseline: -5, requested: -7, current: -5, state: "not-sent" },
+  ],
+};
+const profileArguments = (profile = faderProposal.profile) => ({ profile_json: JSON.stringify(profile) });
 
 async function openPanel(context, consoleUrl = "https://console.test/?lang=de", config = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -50,7 +71,9 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
       if (url.pathname === "/v1/detach") sessionKey = false;
       if (url.pathname === "/v1/poll") {
         if (rejectPoll) return route.fulfill({ status: 409, headers, json: { error: "Console session is no longer active." } });
-        return route.fulfill({ headers, json: commands.shift() || {} });
+        const job = commands.shift() || {};
+        if (config.beforePoll) await config.beforePoll(job);
+        return route.fulfill({ headers, json: job });
       }
       if (url.pathname === "/v1/result" && config.beforeResult) await config.beforeResult(payload);
       if (url.pathname === "/v1/result" && payload.id === expiredResult)
@@ -105,7 +128,36 @@ async function openPanel(context, consoleUrl = "https://console.test/?lang=de", 
         },
       };
       const { mountAssistant } = await import("./assistant-panel.js");
-      mountAssistant({ device });
+      ${config.faders ? `
+        let enabled = false, revision = 1, listener;
+        window.faderCalls = [];
+        const currentRevision = () => String(revision).padStart(32, "0");
+        window.changeFaderProfile = () => { revision++; listener(); };
+        const faders = {
+          status: () => ({
+            enabled, canEnable: true, profile_name: "Stage", device_id: "test-dsp", profile_revision: currentRevision(),
+          }),
+          subscribe(onChange) { listener = onChange; },
+          async enable() { enabled = true; listener(); },
+          disable() { enabled = false; listener(); },
+          async call(name, args, { signal, expiresAt } = {}) {
+            if (name === "dsp_propose_fader_profile") return {
+              ...${JSON.stringify(faderProposal)}, profile: JSON.parse(args.profile_json), profile_revision: currentRevision(),
+            };
+            if (name === "dsp_set_fader") window.faderCalls.push({ expiresAt });
+            if (name === "dsp_set_fader" && enabled && args.profile_revision === currentRevision() &&
+                args.grant_id === ${JSON.stringify(grantId)} && args.control_id === "new-fader" && args.value === -2) {
+              if (${Boolean(config.waitForFaderAbort)} && !signal?.aborted)
+                await new Promise(resolve => signal?.addEventListener("abort", resolve, { once: true }));
+              this.disable();
+              return ${JSON.stringify(faderResult)};
+            }
+            throw Object.assign(new Error("Private diagnostic fixture"), { code: "fader_permission_required" });
+          },
+          async apply(proposal) { window.applied.push(proposal); window.changeFaderProfile(); },
+        };
+        mountAssistant({ device, faders });
+      ` : "mountAssistant({ device });"}
       // The app normally reveals these views via navigation. Exercise both halves of the controller.
       document.getElementById("assistant-settings").open = true;
       for (const id of ["view-diagnostics", "view-assistant"]) {
@@ -139,6 +191,138 @@ async function pair(panel, url, token = "fixture-token") {
   await panel.getByRole("button", { name: "Koppeln", exact: true }).click();
   await panel.locator("#assistant-connection").getByText(/Gekoppelt mit/).waitFor();
 }
+
+test("fader proposals share the local review slot and display the binding preview before saving", async context => {
+  const { page, panel, commands, requests, companion } = await openPanel(context, undefined, { faders: true });
+  await pair(panel, companion);
+  commands.push({ id: "profile", name: "dsp_propose_fader_profile", arguments: profileArguments() });
+  const review = panel.locator("#assistant-review");
+  await review.waitFor();
+  const preview = review.locator(".assistant-fader-review");
+  const text = await preview.innerText();
+  for (const binding of ["Out2", "old-fader", "new-fader", "Stage", "Monitor", "0 dB", "-2 dB"]) assert(text.includes(binding));
+  await preview.getByText("Profil-JSON", { exact: true }).click();
+  assert.deepEqual(JSON.parse(await preview.locator("pre").innerText()), faderProposal.profile);
+  assert.deepEqual(await page.evaluate(() => window.applied), []);
+  commands.push({ id: "blocked", name: "dsp_propose_crossover", arguments: {} });
+  await page.waitForResponse(response => response.url().endsWith("/v1/result") && response.request().postDataJSON().id === "blocked");
+  assert.equal(requests.find(({ payload }) => payload.id === "blocked").payload.error, "proposal_pending");
+  await review.locator("#assistant-apply").click();
+  await review.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.applied), [faderProposal]);
+  assert.match(await panel.locator("#assistant-readback").innerText(), /Monitor/);
+});
+
+test("editing the working profile releases the pending assistant review", async context => {
+  const { page, panel, commands, companion } = await openPanel(context, undefined, { faders: true });
+  await pair(panel, companion);
+  commands.push({ id: "profile", name: "dsp_propose_fader_profile", arguments: profileArguments() });
+  const review = panel.locator("#assistant-review");
+  await review.waitFor();
+  await page.evaluate(() => window.changeFaderProfile());
+  await review.waitFor({ state: "hidden" });
+  commands.push({ id: "crossover", name: "dsp_propose_crossover", arguments: {} });
+  await review.locator("canvas").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.applied), []);
+});
+
+test("fader reviews never store a known credential even if it is entered after the proposal", async context => {
+  const { page, panel, commands, requests, companion } = await openPanel(context, undefined, { faders: true });
+  await pair(panel, companion);
+  commands.push({ id: "credential", name: "dsp_propose_fader_profile",
+    arguments: profileArguments({ ...faderProposal.profile, name: "fixture-token" }) });
+  await page.waitForResponse(response => response.url().endsWith("/v1/result") && response.request().postDataJSON().id === "credential");
+  assert.equal(requests.find(({ payload }) => payload.id === "credential").payload.error, "invalid_arguments");
+  assert(!await panel.locator("#assistant-review").isVisible());
+
+  const key = "fixture-future-key";
+  commands.push({ id: "profile", name: "dsp_propose_fader_profile", arguments: profileArguments({ ...faderProposal.profile, name: key }) });
+  const review = panel.locator("#assistant-review");
+  await review.waitFor();
+  await panel.locator("#assistant-direct-key").fill(key);
+  await panel.locator("#assistant-direct-save").click();
+  if (await review.isVisible()) await review.locator("#assistant-apply").click();
+  await review.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.applied), []);
+});
+
+test("paired fader commands require local permission and expose the partial DSP result", async context => {
+  const { page, panel, commands, requests, companion } = await openPanel(context, undefined, { faders: true });
+  const status = panel.locator("#assistant-fader-permission");
+  const enable = panel.locator("#assistant-fader-enable");
+  await pair(panel, companion);
+  commands.push({ id: "denied", ...faderCommand });
+  await page.waitForResponse(response => response.url().endsWith("/v1/result") && response.request().postDataJSON().id === "denied");
+  assert.equal(requests.find(({ payload }) => payload.id === "denied").payload.error, "fader_permission_required");
+  await enable.click();
+  await status.getByText(/Stage.*test-dsp/).waitFor();
+  commands.push({ id: "partial", ...faderCommand });
+  const result = panel.locator(".assistant-fader-result");
+  await result.waitFor();
+  const text = await result.innerText();
+  assert.match(text, /Out2.*-5 dB.*Bestätigt/is);
+  assert.match(text, /Out3.*-7 dB.*Nicht gesendet/is);
+  assert.match(text, /unterbrochen/i);
+  await enable.click();
+  await panel.locator("#assistant-fader-disable").click();
+  await enable.waitFor();
+  await enable.click();
+  await panel.locator("#assistant-disconnect").click();
+  await pair(panel, companion);
+  await enable.waitFor();
+  assert(!(await status.innerText()).includes("Stage"));
+});
+
+test("paired fader jobs that are expired or missing a deadline never reach the DSP", async context => {
+  const { page, panel, commands, requests, companion } = await openPanel(context, undefined, {
+    faders: true,
+    beforePoll: ({ id }) => id === "transit" && new Promise(resolve => setTimeout(resolve, 100)),
+  });
+  await pair(panel, companion);
+  await panel.locator("#assistant-fader-enable").click();
+  commands.push(
+    { id: "expired", ...faderCommand, expires_in_ms: 0 },
+    { id: "missing", ...faderCommand, expires_in_ms: undefined },
+    { id: "transit", ...faderCommand, expires_in_ms: 30 },
+  );
+  await page.waitForResponse(response => response.url().endsWith("/v1/result") && response.request().postDataJSON().id === "transit");
+  assert.deepEqual(await page.evaluate(() => window.faderCalls), []);
+  assert.deepEqual(requests.filter(({ payload }) => ["expired", "missing", "transit"].includes(payload.id)).map(({ payload }) => payload.error),
+    ["stale", "stale", "stale"]);
+  assert(await panel.locator("#assistant-disconnect").isVisible());
+  assert(await panel.locator("#assistant-fader-disable").isVisible());
+});
+
+test("an expiring paired fader job shows confirmed work and the companion stays connected", async context => {
+  const { page, panel, commands, requests, companion } = await openPanel(context, undefined, { faders: true, waitForFaderAbort: true });
+  await pair(panel, companion);
+  await panel.locator("#assistant-fader-enable").click();
+  const now = Date.now();
+  commands.push({ id: "slow", ...faderCommand, expires_in_ms: 700 });
+  const result = panel.locator(".assistant-fader-result");
+  await result.getByText(/Bestätigt.*Nicht gesendet/s).waitFor();
+  const [{ expiresAt }] = await page.evaluate(() => window.faderCalls);
+  assert(expiresAt > now && expiresAt < now + 1500);
+  assert(!requests.some(({ payload }) => payload.id === "slow"));
+  commands.push({ id: "after", name: "dsp_propose_crossover", arguments: {} });
+  await panel.locator("#assistant-review canvas").waitFor();
+  assert(await panel.locator("#assistant-disconnect").isVisible());
+});
+
+test("submitting a companion key clears an already staged profile containing that key", async context => {
+  const { page, panel, commands, companion } = await openPanel(context, undefined, { faders: true });
+  await pair(panel, companion);
+  const key = "fixture-future-companion-key";
+  commands.push({ id: "profile", name: "dsp_propose_fader_profile", arguments: profileArguments({ ...faderProposal.profile, name: key }) });
+  const review = panel.locator("#assistant-review");
+  await review.waitFor();
+  await panel.locator("#assistant-key").fill(key);
+  await panel.locator("#assistant-key-save").click();
+  await panel.locator("#assistant-chat").waitFor();
+  if (await review.isVisible()) await review.locator("#assistant-apply").click();
+  await review.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.applied), []);
+});
 
 test("pairing alone shares no API key; only the local apply button submits the reviewed values", async context => {
   const { page, panel, commands, requests, companion } = await openPanel(context);

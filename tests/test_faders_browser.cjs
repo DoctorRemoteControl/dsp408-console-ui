@@ -17,7 +17,7 @@ const profile = {
   ],
 };
 
-async function openConsole(context, connected) {
+async function openConsole(context, connected, { exposeAssistant = false, openai } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage();
@@ -73,12 +73,22 @@ async function openConsole(context, connected) {
       },
     };
   }`;
-  await page.route("http://faders.test/**", async route => {
-    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
-    const body = file === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", file));
-    await route.fulfill({ body, contentType: file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" : "text/javascript" });
+  const origin = openai ? "https://faders.test" : "http://faders.test";
+  if (openai) await page.route("https://api.openai.com/v1/responses", async route => {
+    const headers = { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type" };
+    if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    return route.fulfill({ headers, json: openai(route.request().postDataJSON()) });
   });
-  await page.goto("http://faders.test/?host=desktop&lang=en");
+  await page.route(origin + "/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = file === "console-adapter.js" ? adapter : exposeAssistant && file === "assistant-panel.js" ?
+      "export function mountAssistant({ faders }) { window.assistantFaders = faders; window.assistantMounted = true; }" :
+      await fs.readFile(path.join(__dirname, "../web", file));
+    const contentType = { ".html": "text/html", ".css": "text/css", ".json": "application/json" }[path.extname(file)];
+    await route.fulfill({ body, contentType: contentType ?? "text/javascript" });
+  });
+  await page.goto(origin + "/?host=desktop&lang=en");
   return page;
 }
 
@@ -143,6 +153,113 @@ test("leaving Faders aborts a host write waiting to dispatch", async context => 
   await page.locator("#nav-overview").click();
   await page.waitForFunction(() => window.faderWriteCancelled);
   assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+test("the assistant shares the edited profile and verifies live controls only while granted", async context => {
+  const page = await openConsole(context, true, { exposeAssistant: true });
+  await page.waitForFunction(() => window.assistantMounted);
+  assert.equal(await page.evaluate(() => Boolean(window.assistantFaders)), true);
+  await page.locator('#connection[data-state="online"]').waitFor();
+  const result = await page.evaluate(async profile => {
+    const faders = window.assistantFaders;
+    const proposal = await faders.call("dsp_propose_fader_profile", {profile_json: JSON.stringify(profile)});
+    const beforeApprove = await faders.call("dsp_read_fader_profile", {});
+    await faders.apply(proposal);
+    const saved = await faders.call("dsp_read_fader_profile", {});
+    let grantId = "no-grant";
+    const run = value => faders.call("dsp_set_fader", {control_id: "master", value,
+      profile_revision: saved.profile_revision, grant_id: grantId});
+    let refused = false;
+    try { await run(-3); } catch { refused = true; }
+    const writesBeforeGrant = window.writes.length;
+    await faders.enable();
+    grantId = (await faders.call("dsp_read_fader_profile", {})).grant_id;
+    await run(-3);
+    await run(-4);
+    return { beforeApprove: beforeApprove.profile, saved: saved.profile.name, refused, writesBeforeGrant,
+      writes: window.writes.map(({operation, value}) => [operation, Number(value)]) };
+  }, profile);
+  assert.equal(result.beforeApprove, null);
+  assert.equal(result.saved, profile.name);
+  assert.equal(result.refused, true);
+  assert.equal(result.writesBeforeGrant, 0);
+  assert.deepEqual(result.writes, [["gain", -9], ["limiter", -13.5], ["gain", -10], ["limiter", -14]]);
+
+  await page.locator("#nav-faders").click();
+  await page.getByText(profile.name, { exact: true }).last().waitFor();
+  await page.locator("details[data-fader-json] summary").click();
+  await page.locator("[data-fader-json-input]").fill(JSON.stringify({ ...profile, name: "House edited" }));
+  await page.locator("[data-fader-load-json]").click();
+  const after = await page.evaluate(() => window.assistantFaders.call("dsp_read_fader_profile", {}));
+  assert.equal(after.profile.name, "House edited");
+  assert.equal(after.enabled, false);
+  assert.equal(await page.evaluate(() => window.writes.length), 4);
+});
+
+test("a working-profile update preserves an older JSON draft and asks before replacing the new profile", async context => {
+  const page = await openConsole(context, true, { exposeAssistant: true });
+  await page.waitForFunction(() => window.assistantFaders);
+  await page.locator("#nav-faders").click();
+  await importProfile(page);
+  const draft = { ...profile, name: "My draft" };
+  await page.locator("[data-fader-json-input]").fill(JSON.stringify(draft));
+  await page.evaluate(async profile => {
+    const faders = window.assistantFaders;
+    const review = await faders.call("dsp_propose_fader_profile", { profile_json: JSON.stringify(profile) });
+    faders.apply(review);
+  }, { ...profile, name: "New working profile" });
+
+  await page.getByText("New working profile", {exact: true}).last().waitFor();
+  let confirmed = false;
+  page.once("dialog", async dialog => { confirmed = true; await dialog.dismiss(); });
+  await page.locator("[data-fader-load-json]").click();
+  assert.equal(confirmed, true);
+  assert.equal(await page.locator("[data-fader-json-input]").inputValue(), JSON.stringify(draft));
+  assert.equal(await page.evaluate(async () => (await assistantFaders.call("dsp_read_fader_profile", {})).profile.name),
+    "New working profile");
+});
+
+test("OpenAI chat proposes a fader profile and sets a live control after local approval", async context => {
+  const call = (name, args, index) => ({ status: "completed", output: [{ type: "function_call", name,
+    arguments: JSON.stringify(args), call_id: "call_" + index }] });
+  const reply = text => ({ status: "completed", output: [{ type: "message", role: "assistant",
+    content: [{ type: "output_text", text }] }] });
+  const output = request => JSON.parse(request.input.findLast(item => item.type === "function_call_output").output);
+  const results = [];
+  let step = 0;
+  const page = await openConsole(context, true, { openai(request) {
+    switch (++step) {
+      case 1: return call("dsp_propose_fader_profile", {profile_json: JSON.stringify(profile)}, step);
+      case 2: results.push(output(request)); return reply("Profile ready for review.");
+      case 3: return call("dsp_read_fader_profile", {}, step);
+      case 4: {
+        const { profile_revision, grant_id } = output(request);
+        return call("dsp_set_fader", {control_id: "master", value: -3, profile_revision, grant_id}, step);
+      }
+      case 5: results.push(output(request)); return reply("The DSP confirmed the change.");
+      default: return reply("Unexpected request.");
+    }
+  } });
+  await page.locator("#nav-assistant").click();
+  await page.locator("#assistant-direct-key").fill("fixture-dsp-fader-key");
+  await page.locator("#assistant-direct-save").click();
+  const message = page.locator("#assistant-message");
+  const send = page.locator("#assistant-send");
+  await message.fill("Create the house master fader.");
+  await send.click();
+  await page.getByText("Profile ready for review.").waitFor();
+  assert.equal(results[0].profile.name, "House");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("dsp408.ui.faderProfile.v1"))), null);
+  await page.locator("#assistant-apply").click();
+  await page.locator("#assistant-fader-enable").click();
+  await page.locator("#assistant-fader-disable").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await message.fill("Set Master to -3 dB.");
+  await send.click();
+  await page.getByText("The DSP confirmed the change.").waitFor();
+  assert.deepEqual(results[1].entries.map(({state}) => state), ["confirmed", "confirmed"]);
+  assert.deepEqual(await page.evaluate(() => writes.map(({operation, value}) => [operation, Number(value)])),
+    [["gain", -9], ["limiter", -13.5]]);
 });
 
 async function expectOfflinePreview(page) {

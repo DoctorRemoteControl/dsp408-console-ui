@@ -134,6 +134,61 @@ test("returns actionable public tool failures and allows another tool round", as
   assert.ok(requests.every(({ init }) => !init.body.includes("private host diagnostic")));
 });
 
+test("dispatches fader reads, profile proposals and single typed control changes", async t => {
+  const profile = { version: 1, name: "House", nodes: [], bindings: [] };
+  const proposed = { profile_json: JSON.stringify(profile) + " ".repeat(5000) };
+  const change = { control_id: "master", value: -2.5, profile_revision: "rev-1", grant_id: "grant-1" };
+  const toggle = { ...change, control_id: "night", value: false };
+  const names = ["dsp_read_fader_profile", "dsp_propose_fader_profile", "dsp_set_fader", "dsp_set_fader"];
+  const args = [{}, proposed, change, toggle];
+  const results = [{ profile, profile_revision: "rev-1", enabled: true, grant_id: "grant-1" }, { proposal_id: "review" },
+    { entries: [{ state: "confirmed" }], suspended: false }, { entries: [{ state: "failed" }], suspended: true }];
+  const requests = provider(t, ...names.map((name, i) => completed(functionCall(name, JSON.stringify(args[i]), `fader-${i}`))), answer());
+  const invocations = [];
+  assert.equal(await runDirectChat({ ...options, callTool(name, input) {
+    invocations.push([name, input]);
+    return results[invocations.length - 1];
+  } }), "Ready");
+  assert.deepEqual(invocations, names.map((name, i) => [name, args[i]]));
+  assert.deepEqual(requests[0].payload.tools.map(tool => tool.name).sort(),
+    [...new Set(["dsp_status", "dsp_read_crossovers", "dsp_propose_crossover", ...names])].sort());
+  const proposalTool = requests[0].payload.tools.find(tool => tool.name === "dsp_propose_fader_profile");
+  assert.match(proposalTool.parameters.properties.profile_json.description, /deviceId.*@selected.*limiter-threshold/);
+  assert.match(proposalTool.parameters.properties.profile_json.description, /fader\(min, max, initial/);
+  assert.match(requests[0].payload.instructions, /operator.*console/is);
+  assert.match(requests[0].payload.instructions, /suspended/i);
+  for (const [i, request] of requests.slice(1).entries()) {
+    assert.deepEqual(JSON.parse(request.payload.input.at(-1).output), results[i]);
+  }
+});
+
+test("only accepts one finite number or boolean control value per fader command", async t => {
+  const args = { control_id: "master", profile_revision: "rev-1", grant_id: "grant-1" };
+  const calls = [null, "0", { master: 0 }, [], 1000001].map(value =>
+    functionCall("dsp_set_fader", JSON.stringify({ ...args, value })));
+  calls.push(functionCall("dsp_set_fader", JSON.stringify({ ...args, value: true, extra: false })),
+    functionCall("dsp_set_fader", JSON.stringify({ ...args, control_id: "bad id", value: 0 })),
+    functionCall("dsp_set_fader", '{"control_id":"master","profile_revision":"rev-1","grant_id":"grant-1","value":1e999}'),
+    functionCall("dsp_set_fader", '{"control_id":"master","profile_revision":"rev-1","value":0}'),
+    functionCall("dsp_set_fader", JSON.stringify({ ...args, value: 0, grant_id: null })));
+  provider(t, ...calls.map(call => completed(call)));
+  let invoked = false;
+  for (const call of calls) {
+    await assert.rejects(runDirectChat({ ...options, callTool() { invoked = true; } }), /Invalid assistant tool or arguments/);
+  }
+  assert.equal(invoked, false);
+});
+
+test("rejects a fader proposal containing credential text escaped in the profile JSON", async t => {
+  const secret = 'test-"quoted"-credential';
+  const profile_json = JSON.stringify({ version: 1, name: secret, nodes: [], bindings: [] });
+  const requests = provider(t, completed(functionCall("dsp_propose_fader_profile", JSON.stringify({ profile_json }))));
+  let invoked = false;
+  await assert.rejects(runDirectChat({ ...options, key: secret, callTool() { invoked = true; } }), /Invalid assistant tool or arguments/);
+  assert.equal(invoked, false);
+  assert.equal(requests.length, 1);
+});
+
 test("rejects unknown tools and malformed or out-of-schema arguments before dispatch", async t => {
   const calls = [functionCall("dsp_apply"), functionCall("__proto__"), functionCall("dsp_status", "{"),
     functionCall("dsp_read_crossovers", '["Out2"]'), functionCall("dsp_status", '{"extra":true}'),
