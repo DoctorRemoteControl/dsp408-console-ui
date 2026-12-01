@@ -50,7 +50,7 @@ test("the offline painter opens with no DSP and on profiles without a FIR signal
   assert.deepEqual(await page.evaluate(() => window.sent), []);
   await page.goto("http://painter.test/?host=desktop&lang=en&classic");
   await page.locator("#nav-inputs").click();
-  await page.locator('#channel-controls .control-card').first().waitFor();
+  await page.locator("#channel-controls .channel-basic-fields").waitFor();
   assert.equal(await page.locator("#channel-controls .channel-painter-launch:visible").count(), 0);
   assert.ok(await page.locator("#open-offline-fir").isVisible());
   await page.goto("http://painter.test/?host=desktop&lang=de&offline#fir-painter");

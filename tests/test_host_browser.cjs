@@ -8,6 +8,12 @@ async function selectChannel(page, id) {
   await page.locator(id.startsWith("In") ? "#nav-inputs" : "#nav-outputs").click();
   await page.locator(`[data-channel-tab="${id}"]`).click();
 }
+async function previewGain(slider, position) {
+  await slider.evaluate((field, value) => {
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }, position);
+}
 const { chromium } = require("playwright-core");
 
 test("standalone hosts select their device, show its physical channels and use the shared PEQ", async context => {
@@ -108,7 +114,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const adapter = `export function createHost() {
     const firmware='DSP204 V0104', inputs=['InA'], outputs=['Out1'];
     const channels=[...inputs,...outputs].map(id=>({id,name:null,gain_db:0,phase:null,delay_ms:null,muted:null,level_db:null,clip:null,limiter_active:null}));
-    let gain = 0;
+    let gain = 0, muted = false, phase = 'normal';
     window.revision='10';
     return {
       describe:()=>({connected:true,label:sessionStorage.selected||'A',target:{transport:'registered',id:sessionStorage.selected||'A'},
@@ -117,7 +123,8 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
       connect:({id})=>{sessionStorage.selected=id;}, disconnect:()=>{throw Error('unexpected disconnect')},
       manage:()=>location.assign('/registry.html'),
       request:(op,{method,body,query})=>{
-        if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1'],'--set-peq':['Out1']}};
+        if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1'],
+          '--set-phase':['Out1'],'--set-peq':['Out1']}};
         if(method==='POST'){
           window.sent=body;
           if(op==='gain'){
@@ -126,12 +133,20 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
             gain=window.mismatchGain?-21:target < -20 ? Math.round(target * 2) / 2 : target;
             return {ok:true,outcome:'verified',readback:{id:'Out1',gain_db:gain}};
           }
-          if(op==='mute')return {ok:true,outcome:'verified',readback:{id:'Out1',muted:true}};
+          if(op==='mute'){
+            muted=body.value==='on';
+            return {ok:true,outcome:'verified',readback:{id:'Out1',muted}};
+          }
+          if(op==='phase'){
+            phase=body.value;
+            return {ok:true,outcome:'verified',readback:{id:'Out1',phase}};
+          }
           throw Error('unexpected write');
         }
         if(op==='status'||op==='meters') {
           if(op==='status')window.statusVersion=window.revision;
-          return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),channels:channels.map(c=>({...c,gain_db:c.id==='Out1'?gain:c.gain_db,muted:c.id==='Out1'&&window.sent?.value==='on'?true:c.muted})),settings_version:window.revision};
+          return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),
+            channels:channels.map(c=>c.id==='Out1'?{...c,gain_db:gain,muted,phase}:c),settings_version:window.revision};
         }
         if(op==='peq-json')return {firmware,channel:query.channel,settings_version:window.revision,
           bands:[null,{band:2,frequency_hz:500,q:1,gain_db:3,type:'peak',bypass:false}]};
@@ -173,53 +188,64 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.mouse.move(range.x + range.width * 0.82, sliderY);
   await page.mouse.down();
   await page.mouse.move(range.x + range.width * 0.6, sliderY, { steps: 5 });
-  await page.mouse.up();
   assert.notEqual(await slider.inputValue(), "280");
   assert.equal(await page.evaluate(() => window.sent.value), "on");
-  await slider.fill("200");
+  await page.mouse.up();
+  await out.getByText("Command accepted · Readback pending").waitFor();
+  await previewGain(slider, "200");
   await page.evaluate(()=>{window.revision="11"});
   await page.waitForFunction(()=>window.statusVersion==="11");
-  await out.locator(".gain-form button[type=submit]").click();
-  await out.getByText("Command accepted · Readback pending").waitFor();
+  await slider.press("Enter");
+  await page.waitForFunction(() => window.sent.value === "-8");
   assert.equal(await page.evaluate(()=>window.sent.settings_version),"10");
+  await out.getByText("Command accepted · Readback pending").waitFor();
+  await out.locator(".gain-form input:enabled").waitFor();
   await page.evaluate(() => { window.verifyGain = true; });
-  await slider.evaluate(field => {
-    field.value = "71.4";
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await previewGain(slider, "71.4");
   assert.equal(await slider.inputValue(), "71");
   assert.equal(await slider.getAttribute("aria-valuetext"), "-24.5 dB");
-  await out.locator(".apply").click();
+  await slider.press("Enter");
   await out.getByText("Gain confirmed · -24.5 dB").waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "-24.5");
   assert.equal(await slider.inputValue(), "71");
   await slider.press("ArrowRight");
-  assert.equal(await slider.getAttribute("aria-valuetext"), "-24.0 dB");
-  await slider.fill("80");
-  await slider.press("ArrowLeft");
-  assert.equal(await slider.getAttribute("aria-valuetext"), "-20.5 dB");
-  await slider.press("ArrowRight");
-  await slider.press("ArrowRight");
-  assert.equal(await slider.getAttribute("aria-valuetext"), "-19.9 dB");
+  await out.getByText("Gain confirmed · -24.0 dB").waitFor();
   await page.evaluate(() => { window.mismatchGain = true; });
-  await out.locator(".apply").click();
+  await slider.fill("81");
   await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
   await selectChannel(page, "Out1");
+  const channelSettings = page.locator("#channel-controls .channel-basic-fields");
+  const muteChoices = channelSettings.getByRole("group", {name:"Mute", exact:true});
+  const polarity = channelSettings.getByRole("group", {name:"Polarity", exact:true});
+  await muteChoices.getByRole("button", {name:"Muted", pressed:true}).waitFor();
+  await muteChoices.getByRole("button", {name:"Unmuted", exact:true}).click();
+  await muteChoices.getByRole("button", {name:"Unmuted", pressed:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.sent.value), "off");
+  await polarity.getByRole("button", {name:"0°", exact:true, pressed:true}).waitFor();
+  await polarity.getByRole("button", {name:"180°", exact:true}).press("Space");
+  await polarity.getByRole("button", {name:"180°", exact:true, pressed:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.sent.value), "inverted");
+  assert.equal(await channelSettings.getByRole("combobox").count(), 0);
+  const desktopViewport = page.viewportSize();
+  await page.setViewportSize({width:360,height:740});
+  assert.ok(await channelSettings.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.setViewportSize(desktopViewport);
   const channelGain = page.locator('#channel-controls form[data-op="gain"]');
   const channelSlider = channelGain.getByRole("slider");
   assert.deepEqual(await channelSlider.evaluate(field => [field.min, field.max, field.step]), ["0", "400", "1"]);
-  await channelSlider.press("Home");
+  await previewGain(channelSlider, "0");
   assert.equal(await channelSlider.getAttribute("aria-valuetext"), "-60.0 dB");
-  await channelSlider.press("ArrowRight");
+  await previewGain(channelSlider, "1");
   assert.equal(await channelSlider.getAttribute("aria-valuetext"), "-59.5 dB");
   await page.evaluate(() => { window.mismatchGain = false; });
-  await channelGain.getByRole("button", { name:"Apply" }).click();
+  assert.equal(await channelGain.getByRole("button", { name:"Apply" }).count(), 0);
+  await channelSlider.press("Enter");
   await channelGain.getByText("Change confirmed").waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "-59.5");
   await page.locator("#nav-eq").click();
   await page.getByText("Known bands only").waitFor();
   assert.equal(await page.locator(".eq-point:visible").count(),1);
-  await page.locator(".eq-editor-controls").getByLabel("Frequency (Hz)", {exact:true}).fill("750");
+  await page.locator(".eq-editor-controls").getByLabel("Frequency (Hz)", {exact:true}).fill("75000");
   page.once("dialog", dialog => dialog.dismiss());
   await page.locator("#nav-channel").click();
   assert.equal(await page.locator("#nav-eq").getAttribute("aria-current"), "page");
@@ -309,7 +335,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   await input.waitFor();
   assert.equal(await toolbar.locator('[data-processor="limiter"]').isVisible(), false);
   await input.getByLabel("Schwelle (dB)", { exact: true }).fill("-18");
-  await input.getByRole("button", { name: "Übernehmen" }).click();
+  await input.getByLabel("Schwelle (dB)", { exact:true }).press("Enter");
   await input.getByText("Änderung bestätigt", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.writes.map(({op,channel,value,settings_version}) =>
     [op, channel, value, settings_version])), [["input-compressor", "InA", "-18", "15"]]);

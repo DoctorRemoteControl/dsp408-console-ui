@@ -186,7 +186,7 @@ test("dragging a PEQ point previews first and sends one versioned band write on 
   assert.deepEqual([write.op, write.channel, write.values[0], write.version], ["peq", "Out1", "6", "100"]);
   assert(Number(write.values[1]) > 1280);
   assert(Number(write.values[3]) > -6);
-  assert.equal(await page.getByRole("button", { name: "Apply", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Apply", exact: true }).count(), 0);
 });
 
 test("a cancelled touch drag restores the point and a completed drag shows its write feedback on the graph page", async context => {
@@ -234,12 +234,12 @@ test("PEQ submits the device tenth shown for a high precision typed draft", asyn
   context.after(() => browser.close());
   const page = await openEditor(browser, {viewport: {width: 960, height: 680}});
   const gain = page.locator('.eq-editor-form input[type="number"]').nth(2);
-  const apply = page.locator('.eq-editor-form button[type="submit"]');
   await gain.fill("12.000000000000000001");
-  assert.ok(await apply.isDisabled());
+  await gain.press("Enter");
+  assert.equal(await page.evaluate(() => writes), 0);
   await gain.fill("-0.89999999999999999");
   assert.equal(await page.locator('.eq-editor-form output').innerText(), "DSP step · -0.8 dB");
-  await apply.click();
+  await gain.blur();
   await page.waitForFunction(() => writes === 1);
   assert.equal(await page.evaluate(() => lastGain), "-0.8");
 });
@@ -251,14 +251,14 @@ test("inline and fullscreen share the PEQ draft, selection and meter LEDs throug
   const inline = page.locator("#mount .eq-editor");
   const dialog = page.locator("dialog.eq-editor[open]");
   await inline.locator(".eq-band-list button").nth(2).click();
-  await inline.locator('input[type="number"]').first().fill("725");
+  await inline.locator('input[type="number"]').first().fill("72500");
   await inline.getByRole("button",{name:"Full screen",exact:true}).click();
-  assert.equal(await dialog.locator('input[type="number"]').first().inputValue(),"725");
+  assert.equal(await dialog.locator('input[type="number"]').first().inputValue(),"72500");
   assert.equal(await dialog.locator(".eq-band-list button").nth(2).getAttribute("aria-pressed"),"true");
   await dialog.locator("#level-leds").waitFor();
   await page.keyboard.press("Escape");
   await inline.locator("canvas").waitFor();
-  assert.equal(await inline.locator('input[type="number"]').first().inputValue(),"725");
+  assert.equal(await inline.locator('input[type="number"]').first().inputValue(),"72500");
   await page.locator(".view-nav #level-leds").waitFor();
   assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,0]);
   await inline.getByRole("button",{name:"Full screen",exact:true}).click();
@@ -269,14 +269,14 @@ test("inline and fullscreen share the PEQ draft, selection and meter LEDs throug
   assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,1]);
 });
 
-test("disposal before an EQ Apply reaches the queue retires the pending write", async context => {
+test("disposal before a typed EQ change reaches the queue retires the pending write", async context => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await openEditor(browser, {viewport: {width: 920, height: 660}}, true);
   const inline = page.locator("#mount .eq-editor");
   await inline.locator('input[type="number"]').first().fill("725");
   await page.evaluate(() => { window.pauseTask = true; });
-  await inline.getByRole("button", {name:"Apply", exact:true}).click();
+  await inline.locator('input[type="number"]').first().press("Enter");
   await page.waitForFunction(() => typeof window.resumeTask === "function");
   await page.evaluate(() => { disposeEq(); resumeTask(); });
   assert.deepEqual(await page.evaluate(() => [writes, reads, cleanups]), [0,1,1]);

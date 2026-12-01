@@ -205,7 +205,7 @@ test("Mini refresh freezes the old controls and restores the selected slot and d
   });
   await page.goto("http://mini.test/?host=desktop&lang=en");
   await page.locator("#nav-inputs").click();
-  await page.locator("#channel-controls .control-card").first().waitFor();
+  await page.locator("#channel-controls .channel-basic-fields").waitFor();
   await page.locator("#open-presets").click();
   const panel=page.locator("#presets-panel"), name=panel.getByLabel("New preset name"), select=panel.getByLabel("Select preset");
   const read=panel.getByRole("button",{name:"Read preset list"}), save=panel.getByRole("button",{name:"Save preset"});
