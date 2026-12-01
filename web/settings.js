@@ -274,31 +274,45 @@ export function mountSettings(device) {
         const isCurrent = () => sameView(token) && device.targetIdentity !== null;
         const updates = new Set();
         const notify = () => { for (const listener of updates) listener(); };
+        const reads = new Map();
+        let applicationChannels = device.channels;
+        let gainRows = applicationChannels;
         let limiterRows = new Map();
-        let limiterVersion;
-        let readingLimiters;
-        function rememberLimiters(data) {
-          limiterRows = new Map(data.outputs?.map(row => [row.channel, row]));
+        function refreshValues(operation, channel, periodic) {
+          if (!isCurrent() || device.busy || !device.surfaceOnline || !device.canRead(operation, channel)) return;
+          const revision = device.cachedSettingsVersion ?? device.firmware;
+          const previous = reads.get(operation);
+          const now = performance.now();
+          if (previous?.pending || (previous && (periodic ? now - previous.at < 4000 : revision === previous.revision))) return;
+          const marker = { pending: true, at: now, revision };
+          reads.set(operation, marker);
+          void readStructured(operation).then(data => {
+            if (!isCurrent()) return;
+            if (operation === "limiters-json") limiterRows = new Map(data.outputs?.map(row => [row.channel, row]));
+            else gainRows = new Map(data.channels?.map(row => [row.id, row]));
+          }, () => {
+            if (operation === "limiters-json") limiterRows = new Map();
+          }).finally(() => { marker.pending = false; if (isCurrent()) notify(); });
         }
         const runtime = createFaderRuntime(device, {
           ...settings, isCurrent,
-          async readStructured(operation) {
-            const data = await readStructured(operation);
-            if (operation === "limiters-json") rememberLimiters(data);
-            return data;
+          onSnapshot(channels, limiters) {
+            applicationChannels = device.channels;
+            gainRows = channels;
+            if (limiters) limiterRows = new Map(limiters.map(row => [row.channel, row]));
+            notify();
           },
         });
         const library = mountSurfaceLibrary(surfaceControls, {
           runtime, readProfile: () => profiles.read().profile,
           display(widget) {
-            const revision = device.cachedSettingsVersion ?? device.firmware;
-            if (widget.type === "value" && widget.parameter === "limiter-threshold" && isCurrent() &&
-                revision && revision !== limiterVersion && !readingLimiters && device.canRead("limiters-json", widget.channel)) {
-              limiterVersion = revision;
-              readingLimiters = readStructured("limiters-json").then(rememberLimiters, () => { limiterRows = new Map(); })
-                .finally(() => { readingLimiters = undefined; if (isCurrent()) notify(); });
+            if (applicationChannels !== device.channels) gainRows = applicationChannels = device.channels;
+            if (widget.type === "value") {
+              const periodic = Boolean(device.host && device.surfaceMeterRevision === undefined);
+              if (widget.parameter === "limiter-threshold") refreshValues("limiters-json", widget.channel, periodic);
+              else if (periodic) refreshValues(device.canRead("channel-status") ? "channel-status" : "status", widget.channel, true);
             }
-            return surfaceDisplay(widget, { online: device.surfaceOnline, channels: device.channels,
+            return surfaceDisplay(widget, { online: device.surfaceOnline, channels: gainRows,
               meters: device.surfaceMeters, limiters: limiterRows });
           },
           subscribe(listener) { updates.add(listener); return () => updates.delete(listener); },

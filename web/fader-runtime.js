@@ -42,7 +42,7 @@ function limiterValues(layout, row) {
   return values;
 }
 
-export function createFaderRuntime(device, { settingSupported, readStructured, isCurrent, readDeviceStatus }) {
+export function createFaderRuntime(device, { settingSupported, readStructured, isCurrent, readDeviceStatus, onSnapshot }) {
   const ids = [...device.inputIds, ...device.outputIds];
   const deviceId = () => device.host?.connected === false || device.previewMode ? null :
     device.host?.deviceId ?? device.host?.target?.id ?? device.deviceId ?? selected;
@@ -184,6 +184,7 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     const limiterBank = limiterRows?.outputs.map(row => [row.channel,
       [row.threshold_db, row.ratio, row.attack_ms, row.release_ms, row.knee_db, row.writable]])
       .sort(([left], [right]) => left.localeCompare(right));
+    onSnapshot?.(statusRows, limiterRows?.outputs);
     return { statusVersion, limiterVersion, linkVersion, current, sharedVersion, scalar, linkRows, limiterBank,
       preset: [status.active_slot, status.preset_name] };
   }

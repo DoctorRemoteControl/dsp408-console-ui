@@ -88,6 +88,7 @@ let syncSettings = () => {};
 let assistantFaders;
 let faderProfiles;
 let surfaceMeters = new Map();
+let surfaceMeterRevision;
 const surfaceDisplayListeners = new Set();
 
 function notifySurfaceDisplays() {
@@ -613,6 +614,7 @@ function showMeterReading(channels, at = new Date(), remember = true) {
 }
 
 function showHostMeters(data, channels) {
+  surfaceMeterRevision = data.settings_version;
   const timestamped = Object.hasOwn(data, "recorded_at");
   const at = timestamped ? Date.parse(data.recorded_at) : Date.now();
   const age = Date.now() - at;
@@ -1211,6 +1213,7 @@ const consoleDevice = {
   get pendingWork() { return [settingsTask, overviewWrite, readInFlight, cachedReadInFlight].filter(Boolean); },
   get presetName() { return preset.textContent; },
   get surfaceMeters() { return surfaceMeters; },
+  get surfaceMeterRevision() { return surfaceMeterRevision; },
   get surfaceOnline() { return !pageIsAway && connection.dataset.state === "online"; },
   subscribeSurfaceDisplay(listener) {
     surfaceDisplayListeners.add(listener);

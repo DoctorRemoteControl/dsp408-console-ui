@@ -17,7 +17,7 @@ const profile = {
   ],
 };
 
-async function openConsole(context, connected, { exposeAssistant = false, openai } = {}) {
+async function openConsole(context, connected, { exposeAssistant = false, openai, unversionedMeters = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage();
@@ -62,7 +62,10 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
           throw Error('Unexpected DSP write');
         }
         if (operation === 'capabilities') return {firmware, write_channels:{'--set-gain':['Out1'], '--set-mute':[], '--set-limiter':['Out1']}};
-        if (['status', 'channel-status', 'meters'].includes(operation)) return {...snapshot, channels:['InA','Out1'].map(channel), preset_name:'House'};
+        if (['status', 'channel-status', 'meters'].includes(operation)) {
+          if (operation === 'meters' && ${unversionedMeters}) delete snapshot.settings_version;
+          return {...snapshot, channels:['InA','Out1'].map(channel), preset_name:'House'};
+        }
         if (operation === 'links-json') {
           const independent = channel => ({ channel, state:'independent', owner:null, members:[] });
           return {...snapshot, inputs:[independent('InA')], outputs:[independent('Out1')]};
@@ -274,7 +277,7 @@ async function expectOfflinePreview(page) {
 }
 
 test("the console surface tab shows host metering and sends an explicitly enabled scene", async context => {
-  const page = await openConsole(context, true);
+  const page = await openConsole(context, true, {unversionedMeters: true});
   await page.locator('#connection[data-state="online"]').waitFor();
   await page.locator("#nav-surfaces").click();
   await page.locator("#view-surfaces").getByRole("button", {name: "Load example", exact: true}).click();
@@ -290,4 +293,5 @@ test("the console surface tab shows host metering and sends an explicitly enable
   await page.waitForFunction(() => window.writes.length === 1);
   assert.deepEqual(await page.evaluate(() => writes.map(({operation, channel, value}) => [operation, channel, value])),
     [["gain", "Out1", "-12"]]);
+  await page.locator('[data-surface-widget="gain"] .surface-widget-value', { hasText: /^-12 dB$/ }).waitFor();
 });
