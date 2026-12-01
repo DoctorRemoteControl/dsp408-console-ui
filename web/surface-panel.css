@@ -441,7 +441,8 @@
 }
 
 .surface-editor-toolbar { flex: 0 0 auto; justify-content: flex-end; }
-.surface-editor-toolbar [data-surface-save] { color: #152014; background: var(--accent); }
+.surface-editor-toolbar [data-surface-save],
+.surface-editor-toolbar [data-surface-save]:enabled:hover { color: #152014; background: var(--accent); }
 .surface-editor-toolbar [data-surface-save]::before { filter: brightness(.18); }
 .surface-editor-toolbar [data-surface-save]:disabled { opacity: .58; }
 .surface-editor-palette { gap: .35rem; }
