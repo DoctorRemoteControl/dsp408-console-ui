@@ -252,6 +252,20 @@ test("Escape protects a label that is still being typed", async t => {
   await editor.waitFor({ state: "hidden" });
 });
 
+test("An advanced disclosure queued during close releases its draft", async t => {
+  const page = await openPanel(t, "library");
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.evaluate(dialog => {
+    const advanced = Array.from(dialog.querySelectorAll("summary")).find(summary => summary.textContent === "Advanced");
+    advanced.parentElement.open = true;
+    dialog.querySelector('button[aria-label="Close UI editor"]').click();
+  });
+  await editor.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "New surface" }).click();
+  await editor.getByRole("button", { name: "Add fader", exact: true }).waitFor();
+});
+
 test("A permitted widget writes its own relative outputs only after explicit live enable and release", async t => {
   const page = await openPanel(t);
   const trim = page.getByRole("slider", { name: "Master trim" });

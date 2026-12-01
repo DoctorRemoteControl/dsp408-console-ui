@@ -112,7 +112,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   });
   const advancedDetails = advanced.parentElement;
   advancedDetails.addEventListener("toggle", () => {
-    if (advancedDetails.open) mapping.render();
+    if (advancedDetails.open && section.isConnected) mapping.render();
   });
   const bindings = details(advanced, "Fader profile JSON");
   const profileJson = element("textarea", "surface-json");
