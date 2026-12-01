@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Stage and foyer",
+  "nodes": [
+    { "id": "master", "type": "fader", "label": "PA master", "min": -12, "max": 0, "step": 0.5, "initial": 0 },
+    { "id": "stage", "type": "fader", "label": "Stage", "min": -12, "max": 0, "step": 0.5, "initial": 0 },
+    { "id": "limiters", "type": "fader", "label": "Limiter trim", "min": -12, "max": 0, "step": 0.5, "initial": 0 },
+    { "id": "night", "type": "switch", "label": "Night mode", "initial": false },
+    { "id": "zero", "type": "constant", "value": 0 },
+    { "id": "nightReduction", "type": "constant", "value": -3 },
+    { "id": "stageGain", "type": "add", "inputs": ["master", "stage"] },
+    { "id": "limiterFollow", "type": "scale", "input": "master", "factor": 0.5 },
+    { "id": "nightOffset", "type": "if", "condition": "night", "then": "nightReduction", "else": "zero" },
+    { "id": "limiterOffset", "type": "add", "inputs": ["limiterFollow", "limiters", "nightOffset"] }
+  ],
+  "bindings": [
+    { "source": "stageGain", "deviceId": "@selected", "channel": "Out1", "parameter": "gain" },
+    { "source": "master", "deviceId": "@selected", "channel": "Out2", "parameter": "gain" },
+    { "source": "limiterOffset", "deviceId": "@selected", "channel": "Out1", "parameter": "limiter-threshold" },
+    { "source": "limiterOffset", "deviceId": "@selected", "channel": "Out2", "parameter": "limiter-threshold" }
+  ]
+}

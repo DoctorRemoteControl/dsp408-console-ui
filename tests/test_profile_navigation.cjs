@@ -34,7 +34,7 @@ test("USB monitor uses reported scalar banks, read-only values and the available
   await page.goto("http://profile.test/?host=desktop&lang=en&mini=1");
   await page.locator('#connection[data-state="online"]').waitFor();
   const common = () => page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id));
-  assert.deepEqual(await common(), ["nav-overview","nav-gate","nav-compressor","nav-delay"]);
+  assert.deepEqual(await common(), ["nav-overview","nav-faders","nav-gate","nav-compressor","nav-delay"]);
   await page.locator("#nav-delay").click();
   await page.locator("#delay-controls table").waitFor();
   assert.deepEqual(await page.locator("#delay-controls tbody th").allTextContents(),["Out1","Out2"]);
@@ -55,7 +55,7 @@ test("USB monitor uses reported scalar banks, read-only values and the available
   await channel.getByText("Gain (dB)",{exact:true}).waitFor();
   await page.goto("http://profile.test/?host=desktop&lang=en");
   await page.locator('#connection[data-state="online"]').waitFor();
-  assert.deepEqual(await common(),["nav-overview"]);
+  assert.deepEqual(await common(),["nav-overview","nav-faders"]);
   assert.ok(!(await page.evaluate(()=>window.ops)).includes("geq-json"));
 });
 

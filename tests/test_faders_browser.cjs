@@ -1,0 +1,157 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const test = require("node:test");
+const { chromium } = require("playwright-core");
+
+const profile = {
+  version: 1,
+  name: "House",
+  nodes: [
+    { id: "master", type: "fader", min: -12, max: 0, initial: 0 },
+    { id: "protect", type: "scale", input: "master", factor: 0.5 },
+  ],
+  bindings: [
+    { source: "master", deviceId: "rack", channel: "Out1", parameter: "gain" },
+    { source: "protect", deviceId: "rack", channel: "Out1", parameter: "limiter-threshold" },
+  ],
+};
+
+async function openConsole(context, connected) {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  context.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const adapter = `export function createHost() {
+    const firmware = 'FIR408 V0113P';
+    const reads = ['status','channel-status','meters','capabilities','limiters-json','links-json'];
+    const identity = 'binding-1';
+    let version = 21, gain = -6, threshold = -12;
+    window.writes = [];
+    const channel = id => ({id, name:id, gain_db:id==='Out1' ? gain : 0, muted:false, phase:'normal',
+      delay_ms:0, level_db:-22, clip:false, limiter_active:false});
+    return {
+      describe: () => ({ connected: ${connected}, label: 'Rack', transports: ['registered'], transport: 'tcp',
+        deviceId: 'rack', identity, inputs: ['InA'], outputs: ['Out1'], reads, writes: ['gain', 'limiter'],
+        target: {id:'rack', transport:'registered'} }),
+      listTargets: () => [{id:'rack', label:'Rack'}],
+      async request(operation, {method, body, deviceId, identity: binding, faderBinding, signal}) {
+        if (deviceId !== 'rack' || binding !== identity) throw Error('Wrong DSP');
+        const snapshot = { firmware, settings_version: String(version) };
+        if (method === 'POST') {
+          if (body.channel !== 'Out1' || body.settings_version !== String(version)) throw Error('Stale DSP settings');
+          if (window.pauseFaderWrites) {
+            if (!faderBinding || !signal) throw Error('Missing fader request metadata');
+            signal.throwIfAborted();
+            window.faderWriteWaiting = true;
+            await new Promise((resolve, reject) => signal.addEventListener('abort', () => {
+              window.faderWriteCancelled = true;
+              reject(signal.reason);
+            }, { once: true }));
+          }
+          window.writes.push({ operation, ...body });
+          version++;
+          if (operation === 'gain') {
+            gain = Number(body.value);
+            return {ok:true, outcome:'verified', readback:{id:'Out1', gain_db:gain}};
+          }
+          if (operation === 'limiter') {
+            threshold = Number(body.value);
+            return {ok:true, outcome:'verified'};
+          }
+          throw Error('Unexpected DSP write');
+        }
+        if (operation === 'capabilities') return {firmware, write_channels:{'--set-gain':['Out1'], '--set-mute':[], '--set-limiter':['Out1']}};
+        if (['status', 'channel-status', 'meters'].includes(operation)) return {...snapshot, channels:['InA','Out1'].map(channel), preset_name:'House'};
+        if (operation === 'links-json') {
+          const independent = channel => ({ channel, state:'independent', owner:null, members:[] });
+          return {...snapshot, inputs:[independent('InA')], outputs:[independent('Out1')]};
+        }
+        if (operation === 'limiters-json') return {...snapshot, outputs:[{channel:'Out1',threshold_db:threshold,
+          ratio:15,attack_ms:5,release_ms:150,knee_db:3,writable:true}]};
+        throw Error('Unexpected DSP operation: ' + operation);
+      },
+    };
+  }`;
+  await page.route("http://faders.test/**", async route => {
+    const file = new URL(route.request().url()).pathname.slice(1) || "index.html";
+    const body = file === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", file));
+    await route.fulfill({ body, contentType: file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" : "text/javascript" });
+  });
+  await page.goto("http://faders.test/?host=desktop&lang=en");
+  return page;
+}
+
+async function importProfile(page) {
+  await page.locator("details[data-fader-json] summary").click();
+  await page.locator("[data-fader-json-input]").fill(JSON.stringify(profile));
+  await page.locator("[data-fader-load-json]").click();
+  await page.locator('[data-fader-control="master"]').waitFor();
+}
+
+test("the shared Faders view saves a JSON profile and verifies mapped gain and threshold on release", async context => {
+  const page = await openConsole(context, true);
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-faders").click();
+  await importProfile(page);
+  await page.locator("[data-fader-capture]").click();
+  await page.locator("[data-fader-enable]").click();
+  await page.locator('[data-fader-mode="live"]').waitFor();
+  const fader = page.locator('[data-fader-control="master"]');
+  await fader.evaluate(node => {
+    node.value = "-3";
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  assert.deepEqual(await page.evaluate(() => writes), []);
+  await fader.dispatchEvent("change");
+  await page.waitForFunction(() => window.writes.length === 2);
+  assert.deepEqual(await page.evaluate(() => writes.map(({ operation, value }) =>
+    [operation, Number(value)]).sort()), [["gain", -9], ["limiter", -13.5]]);
+  assert.deepEqual(await page.evaluate(() => writes.map(item => item.settings_version)), ["21", "22"]);
+  const limiter = await page.evaluate(() => writes.find(item => item.operation === "limiter"));
+  assert.deepEqual([limiter.arg1, limiter.arg2, limiter.arg3, limiter.arg4].map(Number), [15, 5, 150, 3]);
+  await page.reload();
+  await page.locator("#nav-faders").click();
+  await page.locator('[data-fader-control="master"]').waitFor();
+  assert.equal(await page.locator('[data-fader-mode="live"]').count(), 0);
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+test("the JSON profile editor opens and calculates deltas while no DSP is connected", async context => {
+  const page = await openConsole(context, false);
+  await page.locator("#open-offline-faders").click();
+  await importProfile(page);
+  await expectOfflinePreview(page);
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+test("leaving Faders aborts a host write waiting to dispatch", async context => {
+  const page = await openConsole(context, true);
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-faders").click();
+  await importProfile(page);
+  await page.locator("[data-fader-capture]").click();
+  await page.locator("[data-fader-enable]").click();
+  await page.evaluate(() => { window.pauseFaderWrites = true; });
+  const fader = page.locator('[data-fader-control="master"]');
+  await fader.evaluate(node => {
+    node.value = "-3";
+    node.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await fader.dispatchEvent("change");
+  await page.waitForFunction(() => window.faderWriteWaiting);
+  await page.locator("#nav-overview").click();
+  await page.waitForFunction(() => window.faderWriteCancelled);
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});
+
+async function expectOfflinePreview(page) {
+  const fader = page.locator('[data-fader-control="master"]');
+  await fader.fill("-4");
+  await page.locator("table[data-fader-preview]").waitFor();
+  const rows = await page.locator("table[data-fader-preview] tbody tr").allTextContents();
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /[-−]4/);
+  assert.match(rows[1], /[-−]2/);
+  assert.equal(await page.locator('[data-fader-mode="live"]').count(), 0);
+}

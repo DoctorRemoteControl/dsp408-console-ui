@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DSP408 virtual fader profile, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "nodes", "bindings"],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "$ref": "#/$defs/label" },
+    "nodes": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/node" } },
+    "bindings": { "type": "array", "maxItems": 512, "items": { "$ref": "#/$defs/binding" } }
+  },
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "\\S" },
+    "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" },
+    "number": { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+    "references": { "type": "array", "minItems": 1, "maxItems": 512, "items": { "$ref": "#/$defs/id" } },
+    "node": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": { "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/label" } },
+      "oneOf": [
+        {
+          "required": ["min", "max", "initial"],
+          "properties": {
+            "type": { "const": "fader" },
+            "min": { "$ref": "#/$defs/number" },
+            "max": { "$ref": "#/$defs/number" },
+            "initial": { "$ref": "#/$defs/number" },
+            "step": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000, "default": 0.1 }
+          }
+        },
+        {
+          "required": ["initial"],
+          "properties": { "type": { "const": "switch" }, "initial": { "type": "boolean" } }
+        },
+        {
+          "required": ["value"],
+          "properties": {
+            "type": { "const": "constant" },
+            "value": { "anyOf": [{ "$ref": "#/$defs/number" }, { "type": "boolean" }] }
+          }
+        },
+        {
+          "required": ["inputs"],
+          "properties": { "type": { "enum": ["add", "and", "or"] }, "inputs": { "$ref": "#/$defs/references" } }
+        },
+        {
+          "required": ["input", "factor"],
+          "properties": {
+            "type": { "const": "scale" }, "input": { "$ref": "#/$defs/id" }, "factor": { "$ref": "#/$defs/number" }
+          }
+        },
+        {
+          "required": ["input", "min", "max"],
+          "properties": {
+            "type": { "const": "clamp" }, "input": { "$ref": "#/$defs/id" },
+            "min": { "$ref": "#/$defs/number" }, "max": { "$ref": "#/$defs/number" }
+          }
+        },
+        {
+          "required": ["left", "right", "op"],
+          "properties": {
+            "type": { "const": "compare" }, "left": { "$ref": "#/$defs/id" },
+            "right": { "$ref": "#/$defs/id" }, "op": { "enum": ["lt", "lte", "eq", "gte", "gt"] }
+          }
+        },
+        {
+          "required": ["input"],
+          "properties": { "type": { "const": "not" }, "input": { "$ref": "#/$defs/id" } }
+        },
+        {
+          "required": ["condition", "then", "else"],
+          "properties": {
+            "type": { "const": "if" }, "condition": { "$ref": "#/$defs/id" },
+            "then": { "$ref": "#/$defs/id" }, "else": { "$ref": "#/$defs/id" }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "deviceId", "channel", "parameter"],
+      "properties": {
+        "source": { "$ref": "#/$defs/id" },
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
+        "channel": { "type": "string", "pattern": "^(?:In[A-D]|Out[1-8])$" },
+        "parameter": { "enum": ["gain", "limiter-threshold"] }
+      },
+      "if": { "properties": { "parameter": { "const": "limiter-threshold" } } },
+      "then": { "properties": { "channel": { "pattern": "^Out[1-8]$" } } }
+    }
+  }
+}

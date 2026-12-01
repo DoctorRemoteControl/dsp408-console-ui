@@ -11,6 +11,10 @@ remembers its selected channel and editor.
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.
 
+**Common → Faders** lets you configure virtual sliders and switches, combine their values
+and apply the resulting offsets to DSP gain and limiter thresholds. Profiles can be edited
+and moved between consoles as JSON. [Fader profiles and a reusable example](docs/fader-mappings.md)
+
 In **PEQ**, the graph previews the response while you drag a point. Release it to send
 the change to the DSP. The dashed trace also previews a selected bypassed band. Use
 **Apply** for edits typed into the band controls.
