@@ -10,7 +10,7 @@ const firNamePattern = /^[\x20-\x7E]{1,8}$/;
 export const firImportName = {
   label: t("Name on DSP (1–8 ASCII characters)"), type: "text", maxLength: 8, pattern: firNamePattern.source,
 };
-const muteField = directChoiceField(t("Mute"), [["off", t("Unmuted")], ["on", t("Muted")]]);
+const muteField = directChoiceField(t("Mute"), [["off", t("Off")], ["on", t("On")]]);
 const muteValue = (muted) => typeof muted === "boolean" ? (muted ? "on" : "off") : undefined;
 
 export const basicFields = [

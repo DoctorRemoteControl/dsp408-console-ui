@@ -217,9 +217,9 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const channelSettings = page.locator("#channel-controls .channel-basic-fields");
   const muteChoices = channelSettings.getByRole("group", {name:"Mute", exact:true});
   const polarity = channelSettings.getByRole("group", {name:"Polarity", exact:true});
-  await muteChoices.getByRole("button", {name:"Muted", pressed:true}).waitFor();
-  await muteChoices.getByRole("button", {name:"Unmuted", exact:true}).click();
-  await muteChoices.getByRole("button", {name:"Unmuted", pressed:true}).waitFor();
+  await muteChoices.getByRole("button", {name:"On", exact:true, pressed:true}).waitFor();
+  await muteChoices.getByRole("button", {name:"Off", exact:true}).click();
+  await muteChoices.getByRole("button", {name:"Off", exact:true, pressed:true}).waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "off");
   await polarity.getByRole("button", {name:"0°", exact:true, pressed:true}).waitFor();
   await polarity.getByRole("button", {name:"180°", exact:true}).press("Space");
@@ -229,6 +229,9 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const desktopViewport = page.viewportSize();
   await page.setViewportSize({width:360,height:740});
   assert.ok(await channelSettings.evaluate(node => node.scrollWidth <= node.clientWidth));
+  const firstRow = await channelSettings.locator(".channel-basic-field:visible").evaluateAll(nodes =>
+    nodes.slice(0, 2).map(node => node.getBoundingClientRect().top));
+  assert.equal(firstRow[0], firstRow[1]);
   await page.setViewportSize(desktopViewport);
   const channelGain = page.locator('#channel-controls form[data-op="gain"]');
   const channelSlider = channelGain.getByRole("slider");
