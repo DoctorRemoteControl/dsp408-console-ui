@@ -325,7 +325,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     const classic = profile.has('classic'), editable = !profile.has('read-only');
     const firmware = classic ? 'DSP408 V0104' : 'FIR408 V0113P';
     const inputs = ['InA'], outputs = ['Out1','Out2'];
-    const channels = [...inputs, ...outputs].map(id => ({id, name:id, gain_db:0, delay_ms:0,
+    const channels = [...inputs, ...outputs].map(id => ({id, name:id === 'InA' ? 'MAIN_L' : id, gain_db:0, delay_ms:0,
       phase:'normal', muted:false, level_db:-19, clip:false, limiter_active:false}));
     const scope = classic ? 'output' : 'input';
     const write = scope + '-compressor';
@@ -372,7 +372,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   }
   await open("lang=de", "InA");
   const inputStrip = page.locator("#channel-controls .channel-strip");
-  await inputStrip.getByRole("heading", { name: "InA", exact: true }).waitFor();
+  await inputStrip.getByRole("heading", { name: "MAIN_L", exact: true }).waitFor();
   await inputStrip.getByRole("slider").waitFor();
   await inputStrip.getByRole("button", { name: "Stummschalten", exact: true }).waitFor();
   await page.locator("#nav-common").click();
@@ -428,6 +428,11 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   await gate.getByText("Eingangspegel · -26,5 dB").waitFor();
   await page.setViewportSize({width:360,height:720});
   assert.ok(await gate.evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await gate.evaluate(el => {
+    const name = el.querySelector(".strip-identity").getBoundingClientRect();
+    const reading = el.querySelector(".processor-reading").getBoundingClientRect();
+    return reading.top >= name.bottom;
+  }), "The mobile input level has its own row below the channel name");
   const lane = gate.locator(".strip-fader-lane");
   assert.equal(await lane.evaluate(el => getComputedStyle(el).touchAction), "pan-y pinch-zoom");
   await page.setViewportSize({width:360,height:430});
