@@ -114,7 +114,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const adapter = `export function createHost() {
     const firmware='DSP204 V0104', inputs=['InA'], outputs=['Out1'];
     const channels=[...inputs,...outputs].map(id=>({id,name:null,gain_db:0,phase:null,delay_ms:null,muted:null,level_db:null,clip:null,limiter_active:null}));
-    let gain = 0, muted = false, phase = 'normal';
+    let gain = 0, muted = false, phase = 'normal', name = 'MAIN_L';
     window.revision='10';
     return {
       describe:()=>({connected:true,label:sessionStorage.selected||'A',target:{transport:'registered',id:sessionStorage.selected||'A'},
@@ -124,10 +124,11 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
       manage:()=>location.assign('/registry.html'),
       request:(op,{method,body,query})=>{
         if(op==='capabilities')return {firmware,preset_slots:['F00','U01'],write_channels:{'--set-gain':['Out1'],'--set-mute':['Out1'],
-          '--set-phase':['Out1'],'--set-peq':['Out1']}};
+          '--set-phase':['Out1'],'--set-name':['Out1'],'--set-peq':['Out1']}};
         if(method==='POST'){
           window.sent=body;
           if(op==='gain'){
+            if(window.rejectGain)throw Error('Gain unavailable');
             if(!window.verifyGain)return {ok:true,outcome:'acknowledged'};
             const target=Number(body.value);
             gain=window.mismatchGain?-21:target < -20 ? Math.round(target * 2) / 2 : target;
@@ -136,6 +137,10 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
           if(op==='mute'){
             muted=body.value==='on';
             return {ok:true,outcome:'verified',readback:{id:'Out1',muted}};
+          }
+          if(op==='name'){
+            name=body.value;
+            return {ok:true,outcome:'verified',readback:{id:'Out1',name}};
           }
           if(op==='phase'){
             phase=body.value;
@@ -146,7 +151,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
         if(op==='status'||op==='meters') {
           if(op==='status')window.statusVersion=window.revision;
           return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),
-            channels:channels.map(c=>c.id==='Out1'?{...c,gain_db:gain,muted,phase}:c),settings_version:window.revision};
+            channels:channels.map(c=>c.id==='Out1'?{...c,gain_db:gain,muted,phase,name}:c),settings_version:window.revision};
         }
         if(op==='peq-json')return {firmware,channel:query.channel,settings_version:window.revision,
           bands:[null,{band:2,frequency_hz:500,q:1,gain_db:3,type:'peak',bypass:false}]};
@@ -215,11 +220,20 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
   await selectChannel(page, "Out1");
   const channelSettings = page.locator("#channel-controls .channel-basic-fields");
-  const muteChoices = channelSettings.getByRole("group", {name:"Mute", exact:true});
+  await channelSettings.getByRole("heading", {name:"MAIN_L"}).waitFor();
+  const rename = channelSettings.getByRole("button", {name:"Rename channel"});
+  await rename.click();
+  const editor = channelSettings.getByRole("textbox", {name:"Channel name"});
+  await editor.fill("TEMP");
+  await editor.press("Escape");
+  assert.equal(await editor.count(), 0);
+  await rename.click();
+  await editor.fill("SUB_L");
+  await editor.press("Enter");
+  await channelSettings.getByRole("heading", {name:"SUB_L"}).waitFor();
   const polarity = channelSettings.getByRole("group", {name:"Polarity", exact:true});
-  await muteChoices.getByRole("button", {name:"On", exact:true, pressed:true}).waitFor();
-  await muteChoices.getByRole("button", {name:"Off", exact:true}).click();
-  await muteChoices.getByRole("button", {name:"Off", exact:true, pressed:true}).waitFor();
+  await channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:true}).click();
+  await channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:false}).waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "off");
   await polarity.getByRole("button", {name:"0°", exact:true, pressed:true}).waitFor();
   await polarity.getByRole("button", {name:"180°", exact:true}).press("Space");
@@ -229,9 +243,8 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const desktopViewport = page.viewportSize();
   await page.setViewportSize({width:360,height:740});
   assert.ok(await channelSettings.evaluate(node => node.scrollWidth <= node.clientWidth));
-  const firstRow = await channelSettings.locator(".channel-basic-field:visible").evaluateAll(nodes =>
-    nodes.slice(0, 2).map(node => node.getBoundingClientRect().top));
-  assert.equal(firstRow[0], firstRow[1]);
+  const gainBounds = await channelSettings.getByRole("slider").boundingBox();
+  assert(gainBounds.width > (await channelSettings.boundingBox()).width * .80);
   await page.setViewportSize(desktopViewport);
   const channelGain = page.locator('#channel-controls form[data-op="gain"]');
   const channelSlider = channelGain.getByRole("slider");
@@ -245,6 +258,14 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await channelSlider.press("Enter");
   await channelGain.getByText("Change confirmed").waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "-59.5");
+  await page.evaluate(() => { window.rejectGain = true; });
+  await channelSlider.fill("90");
+  await channelGain.getByText(/Change could not be confirmed/).waitFor();
+  assert.equal(await channelSlider.getAttribute("aria-valuetext"), "-59.5 dB");
+  await page.evaluate(() => { window.rejectGain = false; window.mismatchGain = true; });
+  await channelSlider.fill("90");
+  await channelGain.getByText(/DSP reports/).waitFor();
+  assert.equal(await channelSlider.getAttribute("aria-valuetext"), "-21.0 dB");
   await page.locator("#nav-eq").click();
   await page.getByText("Known bands only").waitFor();
   assert.equal(await page.locator(".eq-point:visible").count(),1);
@@ -448,8 +469,9 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   const touchGrip = { x: touchBox.x + touchBox.width / 2, y: touchBox.y + touchBox.height / 2 };
   assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.dataset.pass, touchGrip), "hp");
   const initialScroll = await page.evaluate(() => scrollY);
+  await page.evaluate(() => document.addEventListener("scrollend", () => { window.cutoffScrollDone = true; }, {once:true}));
   await swipe(page, touchGrip, 2, -100);
-  await page.waitForFunction(start => scrollY > start + 35, initialScroll, { timeout: 1500 });
+  await page.waitForFunction(start => window.cutoffScrollDone && scrollY > start + 35, initialScroll, { timeout: 1500 });
   assert.equal(await frequency.inputValue(), original, "vertical touch scroll preserves the cutoff");
   await handle.evaluate(node => node.scrollIntoView({ block: "center" }));
   const shifted = await handle.boundingBox();

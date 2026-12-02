@@ -5,7 +5,7 @@ const test = require("node:test");
 const { chromium } = require("playwright-core");
 const { swipe } = require("./touch-swipe.js");
 
-async function openMobileConsole(context, viewport) {
+async function openMobileConsole(context, viewport, editGain = false) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage({ viewport, hasTouch: true, isMobile: true });
@@ -20,7 +20,13 @@ async function openMobileConsole(context, viewport) {
     return {
       describe: () => ({ connected: true, firmware, label: 'Mobile test DSP', inputs, outputs, writes,
         transport: 'tcp', transports: ['tcp'], reads: ['status', 'meters', 'capabilities', 'matrix-json'] }),
-      request(op, { method }) {
+      request(op, { method, body }) {
+        if (method === 'POST' && op === 'gain' && ${editGain}) {
+          const channel = channels.find(row => row.id === body.channel);
+          (window.gainWrites ??= []).push(body);
+          channel.gain_db = Number(body.value);
+          return {ok:true,outcome:'verified',readback:{id:channel.id,gain_db:channel.gain_db}};
+        }
         if (method === 'POST') throw Error('A scroll gesture must not send a write');
         if (op === 'status' || op === 'meters') return { firmware, channels, settings_version: '1' };
         if (op === 'capabilities') return { firmware, write_channels: {
@@ -83,4 +89,38 @@ test("a swipe at the end of the matrix details can continue scrolling the worksp
   await swipeOn(page, detail, -82);
   await page.waitForFunction(() => document.querySelector(".routing-workspace #routing-controls").scrollTop > 15,
     null, { timeout: 1500 });
+});
+
+test("an output with gain-only rights scrolls on the fader and writes once on horizontal release", async context => {
+  const page = await openMobileConsole(context, {width: 360, height: 380}, true);
+  await page.locator("#nav-outputs").click();
+  await page.locator('[data-channel-tab="Out2"]').click();
+  const strip = page.locator(".output-strip");
+  await strip.getByRole("heading", {name:"Loudspeaker Out2"}).waitFor();
+  assert.equal(await strip.locator("form").count(), 1);
+  assert.equal(await strip.getByRole("button", {name:"Mute"}).count(), 0);
+  assert.equal(await strip.getByRole("button", {name:"Rename channel"}).count(), 0);
+  const lane = strip.locator(".output-fader-lane");
+  const center = () => lane.evaluate(el => el.scrollIntoView({block:"center"}));
+  await center();
+  const before = await page.evaluate(() => scrollY);
+  await swipeOn(page, lane, -70);
+  await page.waitForFunction(y => scrollY > y + 20, before);
+  assert.equal(await page.evaluate(() => window.gainWrites?.length ?? 0), 0);
+  await center();
+  const box = await lane.boundingBox();
+  const touch = await page.context().newCDPSession(page);
+  const points = fraction => [{x:box.x + box.width * fraction, y:box.y + box.height / 2}];
+  await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:points(.4)});
+  await touch.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:points(.6)});
+  assert.equal(await page.evaluate(() => window.gainWrites?.length ?? 0), 0);
+  assert(await strip.locator(".output-drag-value").isVisible());
+  await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
+  await strip.getByText("Change confirmed").waitFor();
+  const writes = await page.evaluate(() => window.gainWrites);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].channel, "Out2");
+  assert.equal(writes[0].settings_version, "1");
+  assert.equal(await strip.getByRole("slider").getAttribute("aria-valuetext"), Number(writes[0].value).toFixed(1) + " dB");
+  await touch.detach();
 });
