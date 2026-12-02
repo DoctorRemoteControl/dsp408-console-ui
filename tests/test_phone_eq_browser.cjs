@@ -17,7 +17,7 @@ async function openEditor(browser, options, inline = false) {
     }
     await route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
-      <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="eq-inline.css"><button id="open">EQ</button>
+      <link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="eq-inline.css"><button id="open">EQ</button>
       <div id="mount"></div>
       <nav class="view-nav"><div class="level-leds" id="level-leds"></div></nav>
       <script type="module">

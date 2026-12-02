@@ -68,6 +68,19 @@ landscape-phone EQ in Chromium. The browser tests require `playwright-core`
 on Node's module path and either its Chromium installation or a system browser
 specified by `CHROMIUM_PATH`.
 
+Load `web/theme.css` first on every console or host page. It defines the palette,
+fonts, control size, spacing, focus ring and native form controls. A plain button
+uses the standard treatment. Use `button-primary`, `button-secondary` or
+`button-danger` for a specific action and `button-link` for a navigation link
+that should look like a button. A pair of choices uses `setting-choices`
+and `aria-pressed`.
+
+Keep the console layout in `web/style.css` and the physical output strip in
+`web/output-channel.css`. Feature styles consume the theme's CSS custom
+properties. For example, changing `--control-size` updates standard buttons,
+fields and sliders across the four hosts. Meter and filter colors have their own
+entries in the palette so their signal meanings can be adjusted independently.
+
 To try the output-channel prototype, serve the shared assets with
 `python3 -m http.server 8408 --bind 127.0.0.1 --directory web` and open
 [the local channel preview](http://127.0.0.1:8408/prototypes/output-channel/).

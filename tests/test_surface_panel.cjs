@@ -43,7 +43,7 @@ async function openPanel(t, view = "player", lang = "en") {
   page.on("pageerror", error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, []));
   const markup = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/control-icons.css"><link rel="stylesheet" href="/settings-faders.css"><link rel="stylesheet" href="/surface-panel.css">
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/control-icons.css"><link rel="stylesheet" href="/settings-faders.css"><link rel="stylesheet" href="/surface-panel.css">
 <main id="root"></main>
 <script type="module">
 import { compileSurface } from "/surface-layout.js";

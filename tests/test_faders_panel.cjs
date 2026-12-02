@@ -5,7 +5,7 @@ const path = require("node:path");
 const { chromium } = require("playwright-core");
 
 const pageSource = `<!doctype html><meta charset="utf-8">
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/settings-faders.css">
+<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/settings-faders.css">
 <main id="faders"></main>
 <script type="module">
 import { mountFaders } from "/settings-faders.js";

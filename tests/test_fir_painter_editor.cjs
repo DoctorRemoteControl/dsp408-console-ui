@@ -15,7 +15,7 @@ async function editorPage(context, options = {}, autoOpen = false) {
     const name = path.basename(new URL(route.request().url()).pathname);
     if (!name) return route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1">
-      <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="control-icons.css">
+      <link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="control-icons.css">
       <link rel="stylesheet" href="fir-painter.css">
       <nav class="view-nav"><div id="level-leds" class="level-leds"><span>In</span><span>Out</span></div></nav>
       <button id="open">Open editor</button>
