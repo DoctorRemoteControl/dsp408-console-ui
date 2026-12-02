@@ -116,6 +116,12 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
     const channels=[...inputs,...outputs].map(id=>({id,name:null,gain_db:0,phase:null,delay_ms:null,muted:null,level_db:null,clip:null,limiter_active:null}));
     let gain = 0, muted = false, phase = 'normal', name = 'MAIN_L';
     window.revision='10';
+    const advanceRevision = () => { window.revision = String(Number(window.revision) + 1); };
+    window.externalMute = () => { muted = true; advanceRevision(); };
+    function verified(fields) {
+      if (window.guardedWrites) advanceRevision();
+      return {ok:true, outcome:'verified', readback:{id:'Out1', ...fields}};
+    }
     return {
       describe:()=>({connected:true,label:sessionStorage.selected||'A',target:{transport:'registered',id:sessionStorage.selected||'A'},
         inputs,outputs,transports:['registered'],reads:['status','meters','capabilities','peq-json'],writes:['preset-recall'],bandCounts:{Out1:2}}),
@@ -127,31 +133,37 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
           '--set-phase':['Out1'],'--set-name':['Out1'],'--set-peq':['Out1']}};
         if(method==='POST'){
           window.sent=body;
+          if(window.guardedWrites){
+            window.guardedWrites.push([op,body.settings_version]);
+            if(body.settings_version!==window.revision)
+              throw Object.assign(Error('DSP settings changed. Review the current values before applying again.'),{httpStatus:409});
+          }
           if(op==='gain'){
             if(window.rejectGain)throw Error('Gain unavailable');
             if(!window.verifyGain)return {ok:true,outcome:'acknowledged'};
             const target=Number(body.value);
             gain=window.mismatchGain?-21:target < -20 ? Math.round(target * 2) / 2 : target;
-            return {ok:true,outcome:'verified',readback:{id:'Out1',gain_db:gain}};
+            return verified({gain_db:gain});
           }
           if(op==='mute'){
             muted=body.value==='on';
-            return {ok:true,outcome:'verified',readback:{id:'Out1',muted}};
+            return verified({muted});
           }
           if(op==='name'){
             name=body.value;
-            return {ok:true,outcome:'verified',readback:{id:'Out1',name}};
+            return verified({name});
           }
           if(op==='phase'){
             phase=body.value;
-            return {ok:true,outcome:'verified',readback:{id:'Out1',phase}};
+            return verified({phase});
           }
           throw Error('unexpected write');
         }
         if(op==='status'||op==='meters') {
           if(op==='status')window.statusVersion=window.revision;
           return {firmware,...(op==="meters"&&window.sampleAt?{recorded_at:window.sampleAt}:{}),
-            channels:channels.map(c=>c.id==='Out1'?{...c,gain_db:gain,muted,phase,name}:c),settings_version:window.revision};
+            channels:channels.map(c=>c.id==='Out1'?{...c,gain_db:gain,muted,phase,name}:c),
+            ...(op==='status'||!window.guardedWrites?{settings_version:window.revision}:{})};
         }
         if(op==='peq-json')return {firmware,channel:query.channel,settings_version:window.revision,
           bands:[null,{band:2,frequency_hz:500,q:1,gain_db:3,type:'peak',bypass:false}]};
@@ -218,6 +230,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.evaluate(() => { window.mismatchGain = true; });
   await slider.fill("81");
   await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
+  await page.evaluate(() => { window.guardedWrites = []; });
   await selectChannel(page, "Out1");
   const channelSettings = page.locator("#channel-controls .channel-basic-fields");
   await channelSettings.getByRole("heading", {name:"MAIN_L"}).waitFor();
@@ -233,6 +246,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await channelSettings.getByRole("heading", {name:"SUB_L"}).waitFor();
   const polarity = channelSettings.getByRole("group", {name:"Polarity", exact:true});
   await channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:true}).click();
+  await channelSettings.locator('form[data-op="mute"]').getByText("Change confirmed").waitFor();
   await channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:false}).waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "off");
   await polarity.getByRole("button", {name:"0°", exact:true, pressed:true}).waitFor();
@@ -258,6 +272,18 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await channelSlider.press("Enter");
   await channelGain.getByText("Change confirmed").waitFor();
   assert.equal(await page.evaluate(() => window.sent.value), "-59.5");
+  assert.deepEqual(await page.evaluate(() => window.guardedWrites), [
+    ["name", "11"], ["mute", "12"], ["phase", "13"], ["gain", "14"],
+  ]);
+  await page.evaluate(() => window.externalMute());
+  await channelSlider.fill("90");
+  await channelGain.getByText(/DSP settings changed/).waitFor();
+  assert.equal(await channelSlider.getAttribute("aria-valuetext"), "-59.5 dB");
+  const updatedMute = channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:true});
+  await updatedMute.click();
+  await channelSettings.locator('form[data-op="mute"]').getByText("Change confirmed").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.guardedWrites.slice(4)), [["gain", "15"], ["mute", "16"]]);
+  assert.equal(await page.evaluate(() => window.sent.value), "off");
   await page.evaluate(() => { window.rejectGain = true; });
   await channelSlider.fill("90");
   await channelGain.getByText(/Change could not be confirmed/).waitFor();
