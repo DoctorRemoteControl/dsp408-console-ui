@@ -146,6 +146,30 @@ test("mobile navigation and mixer cards scroll the page and soundcheck scrolls a
   await page.waitForFunction(() => document.querySelector(".soundcheck-banks").scrollTop > 15);
 });
 
+test("the full-screen matrix paints above the console and restores it on close", async context => {
+  const page = await openMobileConsole(context, { width: 360, height: 780 });
+  await page.locator("#nav-routing").tap();
+  await page.locator(".routing-point").first().waitFor();
+  // Sample a fixed patch of the underlying console, away from changing meter LEDs.
+  await page.evaluate(() => {
+    const marker = document.createElement("div");
+    marker.id = "background-marker";
+    marker.style.cssText = "position:fixed;inset:0 auto auto 0;width:12px;height:12px;background:magenta;z-index:9999;pointer-events:none";
+    document.body.append(marker);
+  });
+  const sample = () => page.screenshot({clip:{x:1, y:1, width:8, height:8}});
+  const consolePatch = await sample();
+  await page.locator("#open-routing-workspace").tap();
+  await page.waitForFunction(() => document.fullscreenElement && document.querySelector("#routing-workspace:modal"));
+  const matrixPatch = await sample();
+  assert.notDeepEqual(matrixPatch, consolePatch);
+  await page.locator("#background-marker").evaluate(el => { el.style.background = "cyan"; });
+  assert.deepEqual(await sample(), matrixPatch);
+  await page.locator("#routing-workspace header button").tap();
+  await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector("#routing-workspace:modal"));
+  assert.notDeepEqual(await sample(), matrixPatch);
+});
+
 test("a swipe on a matrix crosspoint scrolls the full-screen routing workspace", async context => {
   const page = await openMobileConsole(context, { width: 580, height: 240 });
   await page.locator("#nav-routing").tap();
