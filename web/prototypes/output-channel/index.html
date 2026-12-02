@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Out 1 · DSP408 Kanalvorschau</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../control-icons.css">
+  <link rel="stylesheet" href="channel.css">
+  <script type="module" src="channel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span data-icon="channel" aria-hidden="true"></span>DSP408</div>
+    <span class="simulation">Simulation</span>
+    <div class="viewport-picker" role="group" aria-label="Vorschaubreite">
+      <button type="button" aria-pressed="true" data-width="desktop">PC</button>
+      <button type="button" aria-pressed="false" data-width="phone">Handy</button>
+    </div>
+  </header>
+  <main>
+    <p class="context"><span>Ausgänge</span><span aria-hidden="true">/</span>Kanaleinstellungen</p>
+    <article aria-labelledby="channel-name">
+      <header class="identity">
+        <div class="output-id"><span data-icon="output" aria-hidden="true"></span>Out 1</div>
+        <div class="name-row">
+          <h1 id="channel-name">MAIN_L</h1>
+          <button type="button" id="rename" aria-label="Kanal umbenennen" title="Kanal umbenennen">&#9998;</button>
+          <input id="name-input" type="text" aria-label="Kanalname" maxlength="8" autocomplete="off" spellcheck="false" hidden>
+        </div>
+        <button type="button" id="mute" data-icon="speaker" aria-label="Stummschaltung" aria-pressed="false">Ton an</button>
+      </header>
+      <section class="gain-section" aria-labelledby="gain-title">
+        <div class="gain-header">
+          <h2 id="gain-title">Gain</h2>
+          <div class="gain-value" aria-hidden="true"><span id="gain-value">−16,0</span> <small>dB</small></div>
+        </div>
+        <div class="fader">
+          <input type="range" id="gain" aria-labelledby="gain-title" min="0" max="400" step="1" value="120">
+          <div class="scale" aria-hidden="true"></div>
+        </div>
+      </section>
+      <div class="parameters">
+        <label class="parameter" for="delay">
+          <span>Delay</span>
+          <span class="number-field"><input type="number" id="delay" aria-label="Delay" value="0" min="0" max="680" step="any" inputmode="decimal"><span aria-hidden="true">ms</span></span>
+        </label>
+        <fieldset class="parameter polarity">
+          <legend>Polarität</legend>
+          <div class="choices">
+            <label><input type="radio" name="phase" value="0" checked><span>0°</span></label>
+            <label><input type="radio" name="phase" value="180"><span>180°</span></label>
+          </div>
+        </fieldset>
+      </div>
+    </article>
+    <p class="visually-hidden" role="status"></p>
+  </main>
+</body>
+</html>

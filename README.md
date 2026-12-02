@@ -68,6 +68,12 @@ landscape-phone EQ in Chromium. The browser tests require `playwright-core`
 on Node's module path and either its Chromium installation or a system browser
 specified by `CHROMIUM_PATH`.
 
+To try the output-channel prototype, serve the shared assets with
+`python3 -m http.server 8408 --bind 127.0.0.1 --directory web` and open
+[the local channel preview](http://127.0.0.1:8408/prototypes/output-channel/).
+The controls simulate one output and reset on reload. The desktop toolbar also
+previews the phone layout. Host exports omit the prototypes directory.
+
 ## Bundle the UI
 
 From this repository, run `python3 tools/export_console.py /path/to/your/application/web`. Use `--ref COMMIT` to pin a release and `--check` to verify an existing copy. The exporter includes the digest of every shared asset and the source commit in `console-ui.json`. Installed apps can serve those files locally.
