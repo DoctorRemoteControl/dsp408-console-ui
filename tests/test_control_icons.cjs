@@ -9,7 +9,7 @@ test("audio and action symbols paint distinctly under the desktop hosts' same-or
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
   const names = ["eq", "crossover", "meters", "settings", "assistant", "mute", "usb", "ethernet",
-    "surfaces", "button", "indicator", "value", "duplicate", "trash"];
+    "surfaces", "button", "indicator", "value", "duplicate", "trash", "menu", "account"];
   const blocked = [];
   await page.exposeFunction("reportBlockedImage", value => blocked.push(value));
   await page.addInitScript(() => document.addEventListener("securitypolicyviolation", event => {

@@ -2,8 +2,10 @@
 
 The browser console for the Python, Electron, Java and OpenWrt DSP408 applications. Edit the screens, shared styles, symbols and German/English messages in `web/`. The device transports belong to the four host applications. This project starts from the MIT-licensed DSP408-on-OpenWrt console at revision d8191ec.
 
-**Common** shows the available level, dynamics, delay, matrix and GEQ pages.
-**Inputs** and **Outputs** open the physical channels. The firmware, transport and
+**Overview** shows the available level, dynamics, delay, matrix and GEQ pages.
+Choose **Inputs** or **Outputs** in the left navigation, then a physical channel.
+On a phone, open **Menu** to access the same navigation. The workspace heading
+identifies the selected channel and the toolbar lists its available processors. The firmware, transport and
 reported channel capabilities determine which editors and actions appear. Each bank
 remembers its selected channel and editor.
 
@@ -11,11 +13,11 @@ remembers its selected channel and editor.
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.
 
-**Common → Faders** lets you configure virtual sliders and switches, combine their values
+**Overview → Faders** lets you configure virtual sliders and switches, combine their values
 and apply the resulting offsets to DSP gain and limiter thresholds. Profiles can be edited
 and moved between consoles as JSON. [Fader profiles and a reusable example](docs/fader-mappings.md)
 
-**Common → Control surfaces** opens the surface library. Use **Edit** to arrange
+**Control surfaces** opens the surface library. Use **Edit** to arrange
 faders, buttons and displays in a grid and set DSP targets directly for each fader.
 Preview changes in the editor and select **Save surface** to update the library.
 Use **Open control window** to run a saved surface in a dedicated view. The
@@ -28,7 +30,7 @@ the change to the DSP. The dashed trace also previews a selected bypassed band. 
 
 ## FIR Painter
 
-Choose **Inputs** or **Outputs**, select a FIR408 channel and open **Channel settings → FIR Painter**.
+Choose **Inputs** or **Outputs**, select a FIR408 channel and open **Channel → FIR Painter**.
 **Offline FIR Painter** also opens without a connected processor. Drag a point on the logarithmic
 frequency axis or enter its frequency and gain. The graph overlays the requested response and the
 response calculated from the exported 512-tap, 96 kHz linear-phase filter. Its delay is 2.67 ms.

@@ -56,6 +56,17 @@ test("two identical firmware devices show independent levels and a guarded selec
   assert.equal(await sub.getByRole("button").isDisabled(), true);
   await page.evaluate(() => window.finishDescribe());
   await page.waitForFunction(() => document.querySelector('[data-device-id="sub"] button')?.getAttribute("aria-current")==="true");
+  const selectedDevice = page.locator(".masthead #active-device-trigger");
+  await selectedDevice.waitFor();
+  assert.equal(await selectedDevice.innerText(), "Subwoofer");
+  assert.equal(await selectedDevice.getAttribute("title"), "Select device");
+  const connection = page.locator("#host-connection");
+  assert.ok(await connection.isHidden());
+  await selectedDevice.click();
+  assert.ok(await connection.evaluate(el => el.open));
+  assert.ok(await connection.locator("summary").isVisible());
+  assert.ok(await sub.getByRole("button").evaluate(el => el === document.activeElement));
+  assert.equal(await page.evaluate(() => typeof window.finishSelection), "undefined");
   await page.evaluate(() => { window.slowMonitor = true; window.subLevel = -9; });
   await page.waitForFunction(() => typeof window.finishMonitor === "function");
   await sub.getByText(/-9[.,]0 dB/).waitFor();
@@ -66,7 +77,8 @@ test("two identical firmware devices show independent levels and a guarded selec
   await monitor.getByRole("button", {name:"Monitor",exact:true}).click();
   await page.waitForFunction(() => document.querySelector("main").inert && typeof window.finishSelection === "function");
   await page.evaluate(() => window.finishSelection());
-  await page.getByText("Device connection · Monitor", {exact:true}).waitFor();
+  await page.getByRole("button", {name:"Monitor",exact:true}).and(selectedDevice).waitFor();
   assert.equal(await monitor.getByRole("button").getAttribute("aria-current"), "true");
+  assert.equal(await selectedDevice.innerText(), "Monitor");
   await page.getByText("Monitor configuration", {exact:true}).waitFor();
 });

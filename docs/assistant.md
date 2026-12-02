@@ -90,7 +90,7 @@ The review shows the current and proposed curves, including the other pass on th
 
 ### Work with virtual faders
 
-In the built-in chat or from a paired MCP client, ask for a fader and its bindings. For example, ask for a master fader that lowers gain on Out1 through Out4 and lowers their limiter thresholds by half as much. The console validates the proposed JSON v1 profile and shows the previous and proposed bindings. **Apply** saves the profile to the same editor under **Common → Faders**. Review and saving leave the DSP settings untouched. [Fader profiles and a reusable example](fader-mappings.md)
+In the built-in chat or from a paired MCP client, ask for a fader and its bindings. For example, ask for a master fader that lowers gain on Out1 through Out4 and lowers their limiter thresholds by half as much. The console validates the proposed JSON v1 profile and shows the previous and proposed bindings. **Apply** saves the profile to the same editor under **Overview → Faders**. Review and saving leave the DSP settings untouched. [Fader profiles and a reusable example](fader-mappings.md)
 
 To move controls from chat or MCP, use the Assistant's live fader control button. It reads the current DSP settings as the baseline. You can then ask to set the master to −4 dB or turn on a switch. The console sends the mapped values using the selected DSP's supported write operations and reports verified, uncertain or unsent changes for each target. The permission is held by the console for the current profile and DSP. Changing either, detaching or disconnecting, or closing the console ends the permission. You can also revoke the permission in the Assistant.
 

@@ -19,7 +19,7 @@ async function openEditor(browser, options, inline = false) {
       <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
       <link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="eq-inline.css"><button id="open">EQ</button>
       <div id="mount"></div>
-      <nav class="view-nav"><div class="level-leds" id="level-leds"></div></nav>
+      <div id="workspace-levels"><div class="level-leds" id="level-leds"></div></div>
       <script type="module">
         import { openEqEditor } from "./settings-eq-editor.js";
         import { filterFields } from "./settings-eq.js";
@@ -259,12 +259,12 @@ test("inline and fullscreen share the PEQ draft, selection and meter LEDs throug
   await page.keyboard.press("Escape");
   await inline.locator("canvas").waitFor();
   assert.equal(await inline.locator('input[type="number"]').first().inputValue(),"72500");
-  await page.locator(".view-nav #level-leds").waitFor();
+  await page.locator("#workspace-levels #level-leds").waitFor();
   assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,0]);
   await inline.getByRole("button",{name:"Full screen",exact:true}).click();
   await dialog.locator("#level-leds").waitFor();
   await page.evaluate(()=>{disposeEq(); disposeEq();});
-  await page.locator(".view-nav #level-leds").waitFor();
+  await page.locator("#workspace-levels #level-leds").waitFor();
   assert.equal(await page.locator(".eq-editor").count(),0);
   assert.deepEqual(await page.evaluate(()=>[writes, reads, cleanups]),[0,1,1]);
 });

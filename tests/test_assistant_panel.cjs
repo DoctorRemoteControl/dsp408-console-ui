@@ -1,3 +1,4 @@
+const { navigate } = require("./console-navigation.js");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -574,7 +575,7 @@ test("a blank model points the user to device settings and preserves the message
 test("messages, an unsent draft and a pending MCP review survive real console navigation", async context => {
   const { panel, companion, commands, requests } = await openPanel(context,
     "https://console.test/?host=desktop&lang=de", { fullConsole: true, environment: true });
-  await panel.locator("#nav-assistant").click();
+  await navigate(panel.page(), "#nav-assistant");
   await panel.locator("#assistant-setup").click();
   await pair(panel, companion);
   await panel.locator("#assistant-back").click();
@@ -582,7 +583,7 @@ test("messages, an unsent draft and a pending MCP review survive real console na
   await panel.locator("#assistant-send").click();
   await panel.getByText("<b>123 Hz</b>", { exact: true }).waitFor();
   await panel.locator("#assistant-message").fill("Nächste Frage");
-  await panel.locator("#nav-diagnostics").click();
+  await navigate(panel.page(), "#nav-diagnostics");
   commands.push({ id: "background-review", name: "dsp_propose_crossover",
     arguments: { channel: "Out2", pass: "hp", frequency_hz: 120, mode: "lr24" } });
   const review = panel.locator("#assistant-review");
@@ -595,8 +596,8 @@ test("messages, an unsent draft and a pending MCP review survive real console na
   await panel.locator("#assistant-key-refresh").click();
   await panel.locator("#assistant-key-refresh:enabled").waitFor();
   await panel.locator("#assistant-back").click();
-  await panel.locator("#nav-common").click();
-  await panel.locator("#nav-assistant").click();
+  await navigate(panel.page(), "#nav-common");
+  await navigate(panel.page(), "#nav-assistant");
   assert(await review.isVisible());
   assert.match(await review.innerText(), /120 Hz.*LR24/);
   assert.equal(await panel.locator("#assistant-message").inputValue(), "Nächste Frage");
@@ -661,7 +662,7 @@ test("inline direct chat reads the selected DSP, proposes a crossover and checks
   const { panel, page, requests } = await openPanel(context, "https://console.test/?host=desktop&lang=de", {
     fullConsole: true, openai: () => responses.shift(),
   });
-  await panel.locator("#nav-assistant").click();
+  await navigate(panel.page(), "#nav-assistant");
   const field = panel.locator("#assistant-direct-key");
   assert(await field.isVisible(), "the tab offers a key before opening device settings");
   assert.equal(await panel.locator("#assistant-chat-hint").textContent(), "");
@@ -685,8 +686,8 @@ test("inline direct chat reads the selected DSP, proposes a crossover and checks
   assert(await review.isVisible());
   assert.deepEqual(await page.evaluate(() => window.deviceWrites), []);
   await message.fill("Entwurf");
-  await panel.locator("#nav-common").click();
-  await panel.locator("#nav-assistant").click();
+  await navigate(panel.page(), "#nav-common");
+  await navigate(panel.page(), "#nav-assistant");
   assert.equal(await message.inputValue(), "Entwurf");
   assert(await review.isVisible());
   await page.evaluate(() => { window.deviceVersion = "8"; });
@@ -771,7 +772,7 @@ test("device disconnect cancels an in-flight direct chat, ignores its late answe
   const wait = new Promise(resolve => { release = resolve; });
   const { panel, page, requests } = await openPanel(context, "https://console.test/?host=desktop&lang=de",
     { fullConsole: true, async openai() { await wait; return textReply("Verspätet"); } });
-  await panel.locator("#nav-assistant").click();
+  await navigate(panel.page(), "#nav-assistant");
   await panel.locator("#assistant-direct-key").fill("fixture-pending");
   await panel.locator("#assistant-direct-save").click();
   const query = page.waitForRequest(r => new URL(r.url()).origin === "https://api.openai.com" && r.method() === "POST");

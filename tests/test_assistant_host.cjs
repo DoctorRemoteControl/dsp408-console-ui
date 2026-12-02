@@ -1,3 +1,4 @@
+const { navigate, openNavigation, selectChannel } = require("./console-navigation.js");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
@@ -80,10 +81,11 @@ test("the assistant and its settings remain accessible across views on a host wi
       "text/html" : filename.endsWith(".css") ? "text/css" : "text/javascript" });
   });
   await page.goto("https://device.test/?host=desktop");
+  await page.locator('#connection[data-state="online"]').waitFor();
   const assistant = page.locator("#nav-assistant");
-  await assistant.click({ timeout: 3000 });
-  assert.deepEqual(await page.locator(".view-tabs button").evaluateAll(tabs => tabs.map(tab => tab.id)),
-    ["nav-common", "nav-inputs", "nav-outputs", "nav-assistant"]);
+  await navigate(page, "#nav-assistant");
+  assert.deepEqual(await page.locator(".view-tabs > button").evaluateAll(tabs => tabs.map(tab => tab.id)),
+    ["nav-common", "nav-inputs", "nav-outputs", "nav-surfaces", "nav-assistant"]);
   assert.match(await page.locator("#assistant-device").innerText(), /Studio DSP/);
   await page.locator("#assistant-direct-key:enabled").waitFor({ state: "visible", timeout: 3000 });
   assert.equal(await page.locator("#assistant-direct-key").getAttribute("type"), "password");
@@ -97,14 +99,15 @@ test("the assistant and its settings remain accessible across views on a host wi
   await page.locator("#assistant-model").fill("test-model");
   await page.locator("#assistant-back").click();
   assert.equal(await assistant.getAttribute("aria-current"), "page");
-  await page.locator("#nav-outputs").click();
-  await page.locator("#nav-diagnostics").click();
+  await selectChannel(page, "Out1");
+  await navigate(page, "#nav-diagnostics");
   assert.equal(await page.locator("#assistant-model").inputValue(), "test-model");
   assert.ok(await page.locator("#assistant-settings").isVisible());
   for (const width of [320, 375, 844, 1280]) {
     await page.setViewportSize({ width, height: 700 });
     assert.ok(await page.locator("body").evaluate(el => el.scrollWidth <= window.innerWidth), "settings at " + width);
-    const strip = await page.locator(".view-tabs").evaluate(el => ({ scroll: el.scrollWidth, available: el.clientWidth }));
+    await openNavigation(page);
+    const strip = await page.locator("#workspace-nav").evaluate(el => ({ scroll: el.scrollWidth, available: el.clientWidth }));
     assert.ok(strip.scroll <= strip.available, "tab strip at " + width + "px: " + JSON.stringify(strip));
   }
 });

@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
+const { selectChannel } = require("./console-navigation.js");
 const { swipe } = require("./touch-swipe.js");
 
 async function openMobileConsole(context, viewport, editGain = false) {
@@ -55,9 +56,74 @@ async function swipeOn(page, locator, dy = -100) {
   await swipe(page, point, 0, dy);
 }
 
+test("the sidebar becomes one modal channel menu and keeps the selected workspace on resize", async context => {
+  const page = await openMobileConsole(context, {width: 1100, height: 760});
+  const nav = page.locator("#workspace-nav");
+  const heading = page.locator("#workspace-heading");
+  const menu = page.locator("#navigation-menu");
+  const drawer = page.locator("#navigation-drawer");
+  await nav.waitFor();
+  const originalNav = await nav.elementHandle();
+  const rail = await nav.boundingBox();
+  const content = await page.locator("#workspace-content").boundingBox();
+  assert.ok(rail.x + rail.width <= content.x + 1);
+  assert.equal(await menu.isVisible(), false);
+  await nav.getByRole("button", {name: "Outputs", exact: true}).click();
+  await nav.getByRole("button", {name: "Out1 · Loudspeaker Out1", exact: true}).click();
+  assert.equal(await heading.innerText(), "Out1 · Loudspeaker Out1");
+
+  const outputBank = nav.getByRole("button", {name: "Outputs", exact: true});
+  await outputBank.click();
+  assert.equal(await outputBank.getAttribute("aria-expanded"), "false");
+  assert.ok(await nav.locator("#output-tabs").isHidden());
+  assert.equal(await heading.innerText(), "Out1 · Loudspeaker Out1");
+  await outputBank.click();
+  assert.equal(await outputBank.getAttribute("aria-expanded"), "true");
+  assert.ok(await nav.locator('[data-channel-tab="Out1"][aria-current="page"]').isVisible());
+
+  await page.setViewportSize({width: 360, height: 640});
+  await menu.waitFor();
+  assert.equal(await nav.isVisible(), false);
+  await menu.click();
+  await page.locator("#navigation-drawer:modal").waitFor();
+  assert.equal(await menu.getAttribute("aria-expanded"), "true");
+  assert.ok(await nav.evaluate((el, original) => el === original, originalNav));
+  const inputBank = drawer.getByRole("button", {name: "Inputs", exact: true});
+  const inputChannel = drawer.getByRole("button", {name: "InB · Loudspeaker InB", exact: true});
+  await inputBank.click();
+  await inputChannel.waitFor();
+  await inputBank.click();
+  assert.equal(await inputBank.getAttribute("aria-expanded"), "false");
+  assert.ok(await inputChannel.isHidden());
+  assert.equal(await heading.innerText(), "Out1 · Loudspeaker Out1");
+  await inputBank.click();
+  assert.equal(await inputBank.getAttribute("aria-expanded"), "true");
+  await inputChannel.waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await drawer.isVisible(), false);
+  await page.locator('#navigation-menu[aria-expanded="false"]').waitFor();
+  assert.ok(await menu.evaluate(el => el === document.activeElement));
+  assert.equal(await heading.innerText(), "Out1 · Loudspeaker Out1");
+
+  await menu.click();
+  await drawer.getByRole("button", {name: "Inputs", exact: true}).click();
+  await drawer.getByRole("button", {name: "InB · Loudspeaker InB", exact: true}).click();
+  await drawer.waitFor({state: "hidden"});
+  assert.ok(await heading.evaluate(el => document.activeElement === el));
+  assert.equal(await heading.innerText(), "InB · Loudspeaker InB");
+  assert.equal(await page.locator("#workspace-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await menu.click();
+  await page.setViewportSize({width: 1100, height: 760});
+  await page.locator("#sidebar-slot #workspace-nav").waitFor();
+  assert.equal(await drawer.isVisible(), false);
+  assert.ok(await nav.evaluate((el, original) => el === original, originalNav));
+  assert.equal(await nav.locator('[data-channel-tab="InB"]').getAttribute("aria-current"), "page");
+});
+
 test("mobile navigation and mixer cards scroll the page and soundcheck scrolls across channel meters", async context => {
   const page = await openMobileConsole(context, { width: 320, height: 385 });
-  const tabs = page.locator(".view-tabs");
+  const tabs = page.locator("#navigation-menu");
+  await tabs.scrollIntoViewIfNeeded();
   await page.evaluate(() => document.addEventListener("scrollend", () => { window.tabScrollEnded = true; }, { once: true }));
   await swipeOn(page, tabs);
   await page.waitForFunction(() => window.tabScrollEnded && window.scrollY > 40);
@@ -93,8 +159,7 @@ test("a swipe at the end of the matrix details can continue scrolling the worksp
 
 test("an output with gain-only rights scrolls on the fader and writes once on horizontal release", async context => {
   const page = await openMobileConsole(context, {width: 360, height: 380}, true);
-  await page.locator("#nav-outputs").click();
-  await page.locator('[data-channel-tab="Out2"]').click();
+  await selectChannel(page, "Out2");
   const strip = page.locator(".output-strip");
   await strip.getByRole("heading", {name:"Loudspeaker Out2"}).waitFor();
   assert.equal(await strip.locator("form").count(), 1);

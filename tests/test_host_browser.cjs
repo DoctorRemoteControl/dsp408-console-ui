@@ -4,10 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { swipe } = require("./touch-swipe.js");
 
-async function selectChannel(page, id) {
-  await page.locator(id.startsWith("In") ? "#nav-inputs" : "#nav-outputs").click();
-  await page.locator(`[data-channel-tab="${id}"]`).click();
-}
+const { navigate, openNavigation, selectChannel } = require("./console-navigation.js");
 async function previewGain(slider, position) {
   await slider.evaluate((field, value) => {
     field.value = value;
@@ -29,16 +26,16 @@ test("standalone hosts select their device, show its physical channels and use t
     return {
       describe:async()=>({connected:sessionStorage.on==='1',label:'Test DSP',inputs,outputs,transports:['usb','tcp','simulation'],
         transport:sessionStorage.on==='1'?'usb':undefined,
-        reads:['status','meters','capabilities'],bandCounts:{Out4:7},writes:[]}),
+        reads:['status','meters','capabilities'],bandCounts:{InA:7,Out4:7},writes:[]}),
       listTargets:async kind=>kind==='simulation'?[{id:'sim',label:'4x4 Mini'}]:[{id:'hid-1',label:'Test USB'}],
       connect:async target=>{if(target.id!=='hid-1')throw Error('wrong device');sessionStorage.on='1'},
       disconnect:async()=>{sessionStorage.on='0'},
       request:async(op,{query})=>{
         if(op==='capabilities')return {firmware,reads:['status','meters','capabilities','peq-json'],
-          readChannels:{'peq-json':['Out4']},write_channels:{'--set-gain':[],'--set-mute':[]}};
+          readChannels:{'peq-json':['InA','Out4']},write_channels:{'--set-gain':[],'--set-mute':[]}};
         if(op==='status'||op==='meters')return {firmware,channels};
-        if(op==='peq-json')return {firmware,channel:query.channel,global_bypass:true,bands:Array.from({length:7},(_,i)=>({
-          band:i+1,frequency_hz:100*(i+1),q:1,gain_db:i===1?5:0,type:'peak',bypass:false}))};
+        if(op==='peq-json'){ window.lastPeqChannel=query.channel; return {firmware,channel:query.channel,global_bypass:true,bands:Array.from({length:7},(_,i)=>({
+          band:i+1,frequency_hz:100*(i+1),q:1,gain_db:i===1?5:0,type:'peak',bypass:false}))}; }
         throw Error('unexpected read: '+op);
       }
     };
@@ -73,15 +70,27 @@ test("standalone hosts select their device, show its physical channels and use t
   assert.equal(await connect.getAttribute("data-icon"), "connect");
   await connect.click();
   await page.waitForFunction(()=>document.querySelectorAll(".channel-led").length===6);
+  await page.locator('#connection[data-state="online"]').waitFor();
   assert.equal(await connection.locator("summary span").getAttribute("data-icon"), "usb");
   assert.equal(await connection.evaluate(node => node.open), false);
+  const activeDevice = page.locator(".masthead #active-device-trigger");
+  assert.equal(await activeDevice.innerText(), "Test DSP");
+  assert.ok(await connection.locator("summary").isHidden());
+  assert.equal(await page.locator("#firmware").innerText(), "DSP204 V0104");
+  assert.ok(await page.locator("#firmware").isVisible());
+  await activeDevice.click();
+  assert.ok(await connection.evaluate(node => node.open));
+  assert.equal(await page.locator("#host-connect").isVisible(), false);
+  await connection.locator("summary").click();
   await page.locator('.mute-state[data-icon="speaker"]:visible').first().waitFor();
   await page.locator("#nav-delay").waitFor();
   assert.deepEqual(await page.locator("#common-tabs button:visible").evaluateAll(items=>items.map(b=>b.id)),
-    ["nav-overview","nav-faders","nav-surfaces","nav-delay"]);
-  assert.deepEqual(await page.locator(".view-tabs button").allTextContents(), ["Gemeinsam", "Eingänge", "Ausgänge", "Assistent"]);
+    ["nav-overview","nav-faders","nav-delay"]);
+  await openNavigation(page);
+  assert.deepEqual(await page.locator(".view-tabs > button:visible").allTextContents(),
+    ["Übersicht", "Eingänge", "Ausgänge", "Bedienoberflächen", "Assistent"]);
   await selectChannel(page, "Out4");
-  assert.equal(await page.locator("[data-channel-tab]:visible").count(), 4);
+  assert.equal(await page.locator("#output-tabs [data-channel-tab]").count(), 4);
   await page.locator("#nav-eq").click();
   assert.equal(await page.locator('[data-channel-tab][aria-current="page"]').innerText(), "Out4");
   await page.locator(".eq-point").first().waitFor();
@@ -89,15 +98,19 @@ test("standalone hosts select their device, show its physical channels and use t
   assert.match(await page.locator(".eq-bypass-state").innerText(), /Ein/);
   assert.equal(await page.locator(".eq-point").count(), 7);
   assert(await page.locator(".eq-editor input").first().isDisabled());
+  await selectChannel(page, "InA");
+  await page.waitForFunction(() => window.lastPeqChannel === "InA");
+  assert.equal(await page.locator("#nav-eq").getAttribute("aria-current"), "page");
+  assert.equal(await page.locator("#workspace-heading").innerText(), "InA");
   await selectChannel(page, "InB");
-  assert.equal(await page.locator("[data-channel-tab]:visible").count(), 2);
+  assert.equal(await page.locator("#input-tabs [data-channel-tab]").count(), 2);
   assert.equal(await page.locator("#nav-eq").isVisible(), false);
-  await page.locator("#nav-outputs").click();
+  await selectChannel(page, "Out4");
   await page.locator('#nav-eq[aria-current="page"]').waitFor();
-  await page.locator('[data-channel-tab="Out4"][aria-current="page"]').waitFor();
-  await page.locator("#nav-common").click();
+  assert.equal(await page.locator('[data-channel-tab="Out4"]').getAttribute("aria-current"), "page");
+  await navigate(page, "#nav-common");
   assert.equal(await page.locator("#nav-routing").isVisible(), false);
-  await page.locator("#host-connection summary").click();
+  await page.locator("#active-device-trigger").click();
   const disconnect = connection.getByRole("button", {name:"Verbindung trennen", exact:true});
   assert.equal(await disconnect.getAttribute("data-icon"), "disconnect");
   await disconnect.click();
@@ -244,6 +257,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await editor.fill("SUB_L");
   await editor.press("Enter");
   await channelSettings.getByRole("heading", {name:"SUB_L"}).waitFor();
+  await page.getByRole("heading", {name: "Out1 · SUB_L", exact: true}).waitFor();
   const polarity = channelSettings.getByRole("group", {name:"Polarity", exact:true});
   await channelSettings.getByRole("button", {name:"Mute", exact:true, pressed:true}).click();
   await channelSettings.locator('form[data-op="mute"]').getByText("Change confirmed").waitFor();
@@ -300,6 +314,16 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.locator("#nav-channel").click();
   assert.equal(await page.locator("#nav-eq").getAttribute("aria-current"), "page");
   assert.equal(await page.locator(".eq-band-list .draft").count(), 1);
+  await page.setViewportSize({width:360,height:740});
+  await openNavigation(page);
+  await page.locator("#nav-inputs").click();
+  page.once("dialog", dialog => dialog.dismiss());
+  await page.locator('[data-channel-tab="InA"]').click();
+  assert.ok(await page.locator("#navigation-drawer:modal").isVisible());
+  assert.equal(await page.locator("#workspace-heading").innerText(), "Out1 · SUB_L");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".eq-band-list .draft").count(), 1);
+  await page.setViewportSize(desktopViewport);
   page.once("dialog", dialog => dialog.accept());
   await page.locator("#open-presets").click();
   await page.locator("#view-presets").waitFor();
@@ -307,10 +331,10 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   assert.equal(await page.locator(".context-tabs:visible,#channel-tools:visible").count(),0);
   await page.getByRole("button",{name:"Read preset list"}).click();
   await page.waitForFunction(()=>document.querySelector("#presets-panel select")?.options.length===2);
-  await page.locator("#host-connection summary").click();
+  await page.locator("#active-device-trigger").click();
   await page.locator("#host-connection").getByLabel("Device",{exact:true}).selectOption("B");
   await page.getByRole("button",{name:"Select device"}).click();
-  await page.getByText("Device connection · B",{exact:true}).click();
+  await page.getByRole("button", {name: "B", exact: true}).click();
   await page.getByRole("button",{name:"Manage devices"}).click();
   await page.getByRole("heading",{name:"Registry"}).waitFor();
 });
@@ -330,9 +354,9 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     const scope = classic ? 'output' : 'input';
     const write = scope + '-compressor';
     const version = '15';
-    let threshold = -20;
+    const thresholds = {Out1:-8.5, Out2:-12, InA:-20};
     window.writes = [];
-    const values = channel => ({channel, threshold_db:threshold, ratio:2, attack_ms:30,
+    const values = channel => ({channel, threshold_db:thresholds[channel], ratio:2, attack_ms:30,
       release_ms:300, hold_ms:75, knee_db:2, frequency_hz:1000, type:0});
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
@@ -351,7 +375,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
           [classic?'outputs':'inputs']:(classic?outputs:inputs).map(values),settings_version:version};
         if (method==='POST' && editable && [write,'limiter','gate'].includes(op)) {
           window.writes.push({op, ...body});
-          threshold = Number(body.value);
+          thresholds[body.channel] = Number(body.value);
           return {ok:true,outcome:'verified'};
         }
         throw Error('Unexpected operation: '+op);
@@ -371,6 +395,8 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     await selectChannel(page, id);
   }
   await open("lang=de", "InA");
+  assert.ok(await page.locator("#firmware").isHidden());
+  assert.equal(await page.locator("#active-device-trigger").innerText(), "FIR408 V0113P");
   const inputStrip = page.locator("#channel-controls .channel-strip");
   await inputStrip.getByRole("heading", { name: "MAIN_L", exact: true }).waitFor();
   await inputStrip.getByRole("slider").waitFor();
@@ -410,6 +436,13 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   const threshold = limiter.getByRole("slider");
   await threshold.waitFor();
   assert.equal(await threshold.getAttribute("max"), "20");
+  assert.equal(await threshold.inputValue(), "-12");
+  await selectChannel(page, "Out1");
+  await page.waitForFunction(() => document.querySelector("#channel-limiter input[type=range]")?.value === "-8.5");
+  assert.equal(await page.locator("#workspace-heading").innerText(), "Out1");
+  assert.equal(await toolbar.locator('[data-processor="limiter"]').getAttribute("aria-pressed"), "true");
+  await selectChannel(page, "Out2");
+  await page.waitForFunction(() => document.querySelector("#channel-limiter input[type=range]")?.value === "-12");
   await threshold.fill("-16.5");
   assert.equal(await page.evaluate(() => window.writes.length), 1);
   await limiter.getByRole("button", { name:"Übernehmen" }).click();
@@ -537,14 +570,10 @@ test("FIR408 crossover compares outputs and switches the selected signal path", 
   await page.goto("http://crossover.test/?host=desktop&lang=de");
   await page.locator('#connection[data-state="online"]').waitFor();
   await page.setViewportSize({width:375, height:700});
-  const tabs = page.locator(".view-tabs");
-  assert.deepEqual(await tabs.getByRole("button").allTextContents(),
-    ["Gemeinsam","Eingänge","Ausgänge","Assistent"]);
-  assert.ok(await tabs.evaluate(node => node.scrollWidth <= node.clientWidth));
-  const gear = page.getByRole("button", { name:"Geräteeinstellungen", exact:true });
-  const gearBefore = await gear.boundingBox();
-  await tabs.evaluate(node => { node.scrollLeft = node.scrollWidth; });
-  assert.equal((await gear.boundingBox()).x, gearBefore.x);
+  await openNavigation(page);
+  const navigation = page.locator("#navigation-drawer");
+  await navigation.getByRole("button", {name:"Geräteeinstellungen", exact:true}).waitFor();
+  assert.ok(await navigation.evaluate(node => node.scrollWidth <= node.clientWidth));
   await page.setViewportSize({width:844, height:390});
   await page.locator("#nav-outputs").click();
   await page.locator("#nav-crossover").click();

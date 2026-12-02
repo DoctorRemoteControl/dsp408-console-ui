@@ -17,7 +17,7 @@ async function editorPage(context, options = {}, autoOpen = false) {
       <meta name="viewport" content="width=device-width,initial-scale=1">
       <link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="control-icons.css">
       <link rel="stylesheet" href="fir-painter.css">
-      <nav class="view-nav"><div id="level-leds" class="level-leds"><span>In</span><span>Out</span></div></nav>
+      <div id="workspace-levels"><div id="level-leds" class="level-leds"><span>In</span><span>Out</span></div></div>
       <button id="open">Open editor</button>
       <script>
         window.files = []; window.channel = "Out8";
