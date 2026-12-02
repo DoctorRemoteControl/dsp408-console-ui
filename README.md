@@ -9,6 +9,11 @@ identifies the selected channel and the toolbar lists its available processors. 
 reported channel capabilities determine which editors and actions appear. Each bank
 remembers its selected channel and editor.
 
+In **Overview → Matrix**, each output has one row. Click **On** or **Off** to
+toggle that input's route. Click its **dB value** to edit the crosspoint gain.
+Press Enter or leave the field to send a valid value. Escape cancels the edit.
+The matrix shows the assignments and gains read back from the selected DSP.
+
 **Presets** opens the directory for connections that expose preset operations. Selecting
 a slot changes the target for Load or Save. The directory marks the active slot when
 the device identifies it and shows unknown occupancy when a host supplies only slot IDs.

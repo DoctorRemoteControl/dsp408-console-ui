@@ -28,7 +28,10 @@ async function openMobileConsole(context, viewport, editGain = false) {
           channel.gain_db = Number(body.value);
           return {ok:true,outcome:'verified',readback:{id:channel.id,gain_db:channel.gain_db}};
         }
-        if (method === 'POST') throw Error('A scroll gesture must not send a write');
+        if (method === 'POST') {
+          (window.unexpectedWrites ??= []).push({op, body});
+          throw Error('A scroll gesture must not send a write');
+        }
         if (op === 'status' || op === 'meters') return { firmware, channels, settings_version: '1' };
         if (op === 'capabilities') return { firmware, write_channels: {
           '--set-gain': outputs, '--set-mute': [], '--set-route': outputs, '--set-matrix-gain': outputs } };
@@ -143,18 +146,21 @@ test("mobile navigation and mixer cards scroll the page and soundcheck scrolls a
   await page.waitForFunction(() => document.querySelector(".soundcheck-banks").scrollTop > 15);
 });
 
-test("a swipe at the end of the matrix details can continue scrolling the workspace", async context => {
+test("a swipe on a matrix crosspoint scrolls the full-screen routing workspace", async context => {
   const page = await openMobileConsole(context, { width: 580, height: 240 });
   await page.locator("#nav-routing").tap();
   await page.locator(".routing-point").first().waitFor();
   await page.locator("#open-routing-workspace").tap();
   const outer = page.locator(".routing-workspace #routing-controls");
-  const detail = outer.locator(".routing-detail");
-  await detail.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const point = outer.locator('td[data-output="Out3"][data-input="InB"] button.routing-point');
+  await point.scrollIntoViewIfNeeded();
+  const before = await outer.evaluate(node => node.scrollTop);
   assert(await outer.evaluate(node => node.scrollHeight > node.clientHeight + 20));
-  await swipeOn(page, detail, -82);
-  await page.waitForFunction(() => document.querySelector(".routing-workspace #routing-controls").scrollTop > 15,
-    null, { timeout: 1500 });
+  await outer.evaluate(node => node.addEventListener("scrollend", () => { window.matrixScrollEnded = true; }, { once: true }));
+  await swipeOn(page, point, -82);
+  await page.waitForFunction(start => window.matrixScrollEnded &&
+    document.querySelector(".routing-workspace #routing-controls").scrollTop > start + 15, before);
+  assert.equal(await page.evaluate(() => window.unexpectedWrites?.length ?? 0), 0);
 });
 
 test("an output with gain-only rights scrolls on the fader and writes once on horizontal release", async context => {
