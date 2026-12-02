@@ -333,20 +333,23 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     let threshold = -20;
     window.writes = [];
     const values = channel => ({channel, threshold_db:threshold, ratio:2, attack_ms:30,
-      release_ms:300, knee_db:2, frequency_hz:1000, type:0});
+      release_ms:300, hold_ms:75, knee_db:2, frequency_hz:1000, type:0});
     return {
       describe:() => ({connected:true, label:firmware, inputs, outputs, transports:['registered'], transport:'usb',
-        target:{transport:'registered', id:'test'}, reads:['limiters-json',scope+'-compressors-json'],
-        readChannels:{'limiters-json':outputs,[scope+'-compressors-json']:classic ? outputs : inputs}}),
+        target:{transport:'registered', id:'test'}, reads:['gates-json','limiters-json',scope+'-compressors-json'],
+        readChannels:{'gates-json':inputs,'limiters-json':outputs,[scope+'-compressors-json']:classic ? outputs : inputs}}),
       listTargets:() => [{id:'test',label:'USB'}],
       request:(op, {method,body}) => {
-        if (op==='status'||op==='meters') return {firmware,channels,settings_version:version};
-        if (op==='capabilities') return {firmware,write_channels:{'--set-gain':[], '--set-mute':[],
+        if (op==='meters') return {firmware, settings_version:version, meter_fresh:!window.staleSample,
+          channels:channels.map(c=>({...c, editor_level_db:-26.5, limiter_active:c.id==='Out2'}))};
+        if (op==='status') return {firmware,channels,settings_version:version};
+        if (op==='capabilities') return {firmware,write_channels:{'--set-gain':inputs, '--set-mute':inputs, '--set-gate':editable ? inputs : [],
           '--set-limiter':editable ? outputs : [], ['--set-'+write]:editable ? (classic ? outputs : inputs) : []}};
+        if (op==='gates-json') return {firmware,inputs:inputs.map(values),settings_version:version};
         if (op==='limiters-json') return {firmware,outputs:outputs.map(values),settings_version:version};
         if (op===scope+'-compressors-json') return {firmware,
           [classic?'outputs':'inputs']:(classic?outputs:inputs).map(values),settings_version:version};
-        if (method==='POST' && editable && [write,'limiter'].includes(op)) {
+        if (method==='POST' && editable && [write,'limiter','gate'].includes(op)) {
           window.writes.push({op, ...body});
           threshold = Number(body.value);
           return {ok:true,outcome:'verified'};
@@ -359,7 +362,7 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     const name = new URL(route.request().url()).pathname.slice(1) || "index.html";
     const body = name === "console-adapter.js" ? adapter : await fs.readFile(path.join(__dirname, "../web", name));
     await route.fulfill({ body, contentType: name.endsWith(".html") ? "text/html" :
-      name.endsWith(".css") ? "text/css" : "text/javascript" });
+      name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
   });
 
   async function open(query, id) {
@@ -368,6 +371,10 @@ test("shared dynamics opens the matching channel processor and honors USB write 
     await selectChannel(page, id);
   }
   await open("lang=de", "InA");
+  const inputStrip = page.locator("#channel-controls .channel-strip");
+  await inputStrip.getByRole("heading", { name: "InA", exact: true }).waitFor();
+  await inputStrip.getByRole("slider").waitFor();
+  await inputStrip.getByRole("button", { name: "Stummschalten", exact: true }).waitFor();
   await page.locator("#nav-common").click();
   await page.locator("#nav-limiter").click();
   await page.locator("#limiter-controls").getByRole("button", { name: "Out2", exact: true }).click();
@@ -396,6 +403,67 @@ test("shared dynamics opens the matching channel processor and honors USB write 
   await limiter.waitFor();
   assert.equal(await toolbar.locator('[data-processor="compressor"]').isVisible(), false);
   await limiter.locator('input[type="number"]:enabled').first().waitFor();
+  await limiter.getByText("Limiter greift ein").waitFor();
+  await page.evaluate(() => { window.staleSample = true; });
+  await limiter.getByText("Limiter greift ein").waitFor({state:"hidden"});
+  await page.evaluate(() => { window.staleSample = false; });
+  const threshold = limiter.getByRole("slider");
+  await threshold.waitFor();
+  assert.equal(await threshold.getAttribute("max"), "20");
+  await threshold.fill("-16.5");
+  assert.equal(await page.evaluate(() => window.writes.length), 1);
+  await limiter.getByRole("button", { name:"Übernehmen" }).click();
+  await limiter.getByText("Änderung bestätigt", {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => {
+    const {value,arg1,arg2,arg3,arg4,channel,op}=window.writes.at(-1);
+    return [op,channel,value,arg1,arg2,arg3,arg4];
+  }), ["limiter","Out2","-16.5","2","30","300","2"]);
+
+  await selectChannel(page, "InA");
+  await toolbar.getByRole("button", { name:"Gate", exact:true }).click();
+  const gate = page.locator("#channel-gate");
+  const gateFader = gate.getByRole("slider");
+  await gateFader.waitFor();
+  assert.deepEqual(await gateFader.evaluate(f => [f.min, f.max, f.step]), ["-90","0","0.5"]);
+  await gate.getByText("Eingangspegel · -26,5 dB").waitFor();
+  await page.setViewportSize({width:360,height:720});
+  assert.ok(await gate.evaluate(el => el.scrollWidth <= el.clientWidth));
+  const lane = gate.locator(".strip-fader-lane");
+  assert.equal(await lane.evaluate(el => getComputedStyle(el).touchAction), "pan-y pinch-zoom");
+  await page.setViewportSize({width:360,height:430});
+  await lane.evaluate(el => el.scrollIntoView({block:"center"}));
+  const box = await lane.boundingBox();
+  const top = await page.evaluate(() => scrollY);
+  await swipe(page, {x:box.x + box.width / 2, y:box.y + box.height / 2}, 0, 68);
+  await page.waitForFunction(y => scrollY < y - 15, top);
+  assert.equal(await page.evaluate(() => window.writes.length), 2);
+  await gateFader.fill("-43.5");
+  await gate.getByText("Änderung bestätigt", {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => {
+    const {op,channel,value,arg1,arg2,arg3}=window.writes.at(-1);
+    return [op,channel,value,arg1,arg2,arg3];
+  }), ["gate","InA","-43.5","30","300","75"]);
+  assert.equal(await page.evaluate(() => window.writes.length), 3);
+  const exactThreshold = gate.getByRole("spinbutton", {name:"Schwelle (dB)"});
+  assert.equal(await exactThreshold.inputValue(), "-43.5");
+  await exactThreshold.fill("-42.74");
+  assert.equal(await gateFader.inputValue(), "-42.5");
+  await exactThreshold.press("Enter");
+  await gate.getByText("Änderung bestätigt", {exact:true}).waitFor();
+  assert.equal(await page.evaluate(() => window.writes.at(-1).value), "-42.5");
+  assert.equal(await exactThreshold.inputValue(), "-42.5");
+  await open("lang=en&classic", "Out2");
+  await toolbar.getByRole("button", { name:"Limiter", exact:true }).click();
+  await limiter.getByRole("slider").waitFor();
+  assert.equal(await limiter.getByRole("combobox").count(), 0);
+  await limiter.getByRole("slider").fill("-7.5");
+  await limiter.getByRole("button", {name:"Apply", exact:true}).click();
+  await limiter.getByText("Change confirmed", {exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(() => {
+    const {value,arg1,arg2,arg3,arg4} = window.writes[0];
+    return [value,arg1,arg2,arg3,arg4 ?? null];
+  }), ["-7.5","30","300","2",null]);
+
 
   await open("lang=en&classic&read-only", "Out2");
   await toolbar.getByRole("button", { name: "Compressor", exact: true }).click();

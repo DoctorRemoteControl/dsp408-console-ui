@@ -75,8 +75,9 @@ uses the standard treatment. Use `button-primary`, `button-secondary` or
 that should look like a button. A pair of choices uses `setting-choices`
 and `aria-pressed`.
 
-Keep the console layout in `web/style.css` and the physical output strip in
-`web/output-channel.css`. Feature styles consume the theme's CSS custom
+Keep the console layout in `web/style.css` and the channel and dynamics strips in
+`web/output-channel.css`. Their gain and threshold faders share the touch and
+keyboard controls in `web/db-fader.js`. Feature styles consume the theme's CSS custom
 properties. For example, changing `--control-size` updates standard buttons,
 fields and sliders across the four hosts. Meter and filter colors have their own
 entries in the palette so their signal meanings can be adjusted independently.

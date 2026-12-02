@@ -100,7 +100,7 @@ test("an output with gain-only rights scrolls on the fader and writes once on ho
   assert.equal(await strip.locator("form").count(), 1);
   assert.equal(await strip.getByRole("button", {name:"Mute"}).count(), 0);
   assert.equal(await strip.getByRole("button", {name:"Rename channel"}).count(), 0);
-  const lane = strip.locator(".output-fader-lane");
+  const lane = strip.locator(".strip-fader-lane");
   const center = () => lane.evaluate(el => el.scrollIntoView({block:"center"}));
   await center();
   const before = await page.evaluate(() => scrollY);
@@ -114,7 +114,7 @@ test("an output with gain-only rights scrolls on the fader and writes once on ho
   await touch.send("Input.dispatchTouchEvent", {type:"touchStart", touchPoints:points(.4)});
   await touch.send("Input.dispatchTouchEvent", {type:"touchMove", touchPoints:points(.6)});
   assert.equal(await page.evaluate(() => window.gainWrites?.length ?? 0), 0);
-  assert(await strip.locator(".output-drag-value").isVisible());
+  assert(await strip.locator(".strip-drag-value").isVisible());
   await touch.send("Input.dispatchTouchEvent", {type:"touchEnd", touchPoints:[]});
   await strip.getByText("Change confirmed").waitFor();
   const writes = await page.evaluate(() => window.gainWrites);
