@@ -628,6 +628,7 @@ test("surface precision controls commit once and a failed snapshot can be retrie
   await field.press("Enter");
   await tile.getByRole("button", { name: /Increase/ }).click();
   await tile.getByRole("button", { name: /Decrease/ }).click();
+  await field.fill("3");
   await tile.getByRole("button", { name: /^0/ }).click();
   assert.equal(await field.inputValue(), "0");
   assert.deepEqual(await page.evaluate(() => writes.map(write => write.values)), [[-17], [-16.8], [-17], [-14]]);

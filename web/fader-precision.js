@@ -19,7 +19,9 @@ export function faderPrecision(slider, { label, step, zeroLabel, valueAt = value
     sync();
   }
   function nudge(direction) {
-    const index = (slider.valueAsNumber - min) / step;
+    const start = editingFrom === slider.value && number.validity.valid
+      ? positionFor(number.valueAsNumber) : slider.valueAsNumber;
+    const index = (start - min) / step;
     const next = direction > 0 ? Math.floor(index + 1e-8) + 1 : Math.ceil(index - 1e-8) - 1;
     setPosition(Number((min + next * step).toPrecision(15)));
   }
@@ -63,7 +65,18 @@ export function faderPrecision(slider, { label, step, zeroLabel, valueAt = value
     editingFrom ??= slider.value;
   });
   number.addEventListener("change", event => event.stopPropagation());
-  number.addEventListener("blur", () => finish(false));
+  // A pointer click on a precision button replaces the draft in one gesture.
+  // Keep focus until the click so blur cannot send an intermediate DSP value.
+  group.addEventListener("pointerdown", event => {
+    if (event.button === 0 && event.target.tagName === "BUTTON" && document.activeElement === number) {
+      event.preventDefault();
+    }
+  });
+  number.addEventListener("blur", event => {
+    if (event.relatedTarget === slider) editingFrom = undefined;
+    finish(false);
+    sync();
+  });
   number.addEventListener("keydown", event => {
     if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
     event.preventDefault();
