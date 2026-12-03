@@ -34,7 +34,7 @@ const surface = {
   scenes: [{ id: "test", name: "Test", values: { master: -2, reduce: true } }],
 };
 
-async function openPanel(t, view = "player", lang = "en") {
+async function openPanel(t, view = "player", lang = "en", extended = false) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
@@ -64,7 +64,8 @@ const runtime = {
   describe: () => ({ deviceId: 'desk', identity, label: 'Desk DSP', channels: [
     { id: 'Out1', label: 'Out 1', parameters: ['gain', 'limiter-threshold'] },
     { id: 'Out2', label: 'Out 2', parameters: ['gain', 'limiter-threshold'] },
-  ] }),
+  ].map(channel => ${extended} ? { ...channel, bandCount: 6,
+    parameters: [...channel.parameters, 'mute', 'delay', 'compressor-threshold', 'peq-frequency'] } : channel) }),
   async capture(bindings) {
     window.captures++;
     captured = new Map(bindings.map(binding => [binding.channel + '/' + binding.parameter,
@@ -75,7 +76,7 @@ const runtime = {
     return outputs.map(({ channel, parameter, offset }) => {
       const target = captured.get(channel + '/' + parameter);
       if (!target) throw new Error('Uncaptured target');
-      return { ...target, offset, requested: target.baseline + offset };
+      return { ...target, offset, requested: target.mode === "absolute" ? offset : target.baseline + offset };
     });
   },
   async apply(outputs, { widgetId }) {
@@ -166,6 +167,7 @@ test("An empty surface can gain a fader and two DSP targets through the editor b
   await target.getByLabel("Target parameter").selectOption("gain");
   await target.getByRole("button", { name: "Add DSP target" }).click();
   await target.getByLabel("Target channel").selectOption("Out1");
+  await target.getByLabel("Target function").selectOption("Limiter");
   await target.getByLabel("Target parameter").selectOption("limiter-threshold");
   await target.getByRole("button", { name: "Add DSP target" }).click();
   await editor.getByRole("slider", { name: "Master" }).fill("-3");
@@ -551,4 +553,58 @@ test("The combined template trims gain and one limiter together and adjusts all 
     { widgetId: "linked-trim", values: [-15, -15] },
     { widgetId: "limiter-trim", values: [-17, -14] },
   ]);
+});
+
+test("one button mutes two outputs and a compressor value tile keeps its selected field", async t => {
+  const page = await openPanel(t, "library", "en", true);
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByRole("button", { name: "Add button", exact: true }).click();
+  const target = editor.locator(".surface-target-form");
+  for (const id of ["Out1", "Out2"]) {
+    await target.getByLabel("Target channel").selectOption(id);
+    await target.getByLabel("Target parameter").selectOption("mute");
+    assert.equal(await target.getByLabel("Binding mode").inputValue(), "absolute");
+    await target.getByRole("button", { name: "Add DSP target" }).click();
+  }
+  await editor.getByRole("button", { name: "Add value", exact: true }).click();
+  await editor.getByLabel("Function", { exact: true }).selectOption({ label: "Compressor" });
+  await editor.getByLabel("Parameter", { exact: true }).selectOption("compressor-threshold");
+  await editor.getByRole("button", { name: "Save surface" }).click();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("dsp408.ui.surfaceLibrary.v1")).surfaces[0]);
+  assert.deepEqual(saved.profile.bindings.map(({ channel, parameter, mode }) => [channel, parameter, mode]),
+    [["Out1", "mute", "absolute"], ["Out2", "mute", "absolute"]]);
+  assert.equal(saved.widgets[1].parameter, "compressor-threshold");
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await cardNamed(page, "Untitled surface").getByRole("button", { name: "Open control window" }).click();
+  await beginLive(page);
+  await page.getByRole("button", { name: "Button", exact: true }).click();
+  await page.getByRole("button", { name: "Button", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => writes.map(entry => entry.values)), [[1, 1], [0, 0]]);
+});
+
+test("absolute PEQ fader retains its band, bounds and units through playback", async t => {
+  const page = await openPanel(t, "library", "en", true);
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByRole("button", { name: "Add fader", exact: true }).click();
+  const target = editor.locator(".surface-target-form");
+  await target.getByLabel("Target function").selectOption({ label: "PEQ" });
+  await target.getByLabel("Target parameter").selectOption("peq-frequency");
+  await target.getByLabel("PEQ band").selectOption("3");
+  await target.getByLabel("Binding mode").selectOption("absolute");
+  await target.getByRole("button", { name: "Add DSP target" }).click();
+  const slider = editor.getByRole("slider", { name: "Fader" });
+  assert.ok(Number(await slider.getAttribute("max")) >= 2000);
+  assert.ok(Number(await slider.inputValue()) >= 20);
+  assert.match(await slider.getAttribute("aria-valuetext"), /Hz/);
+  await editor.getByRole("button", { name: "Save surface" }).click();
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await cardNamed(page, "Untitled surface").getByRole("button", { name: "Open control window" }).click();
+  await beginLive(page);
+  await page.getByRole("slider", { name: "Fader" }).fill("2000");
+  await page.waitForFunction(() => writes.length === 1);
+  assert.deepEqual((await page.evaluate(() => writes))[0].values, [2000]);
+  await page.locator("[data-surface-tools-toggle]").click();
+  assert.match(await page.getByLabel("DSP write results").innerText(), /Hz/);
 });

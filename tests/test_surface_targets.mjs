@@ -71,3 +71,15 @@ test("removing the only named target keeps remaining assignments on the original
     bind("night", { channel: "Out2", parameter: "limiter-threshold" }, "house-dsp"),
   ]);
 });
+
+test("assignments keep absolute mode and address distinct PEQ bands independently", () => {
+  const first = { channel: "Out1", parameter: "peq-gain", band: 2, mode: "absolute" };
+  const second = { ...first, band: 3 };
+  const assigned = connectSurfaceTarget(surface(), "master", first).surface;
+  assert.deepEqual(assigned.profile.bindings, [bind("master", first)]);
+  const both = connectSurfaceTarget(compileSurface(assigned), "trim", second).surface;
+  assert.deepEqual(both.profile.bindings, [bind("master", first), bind("trim", second)]);
+  const remaining = disconnectSurfaceTarget(compileSurface(both), "master", first);
+  assert.deepEqual(remaining.profile.bindings, [bind("trim", second)]);
+  assert.equal(connectSurfaceTarget(compileSurface(assigned), "trim", first, { combine: true }).surface, undefined);
+});

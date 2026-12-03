@@ -158,3 +158,17 @@ test("The visual editor builds a binding and keeps the valid profile if JSON is 
   assert.deepEqual(JSON.parse(await json.inputValue()), valid);
   assert.deepEqual(await page.evaluate(() => writes), []);
 });
+
+test("releasing an unassigned fader never sends an absolute binding from another control", async t => {
+  const page = await fadersPage(t);
+  const independent = { ...profile, nodes: [...profile.nodes,
+    { id: "spare", type: "fader", min: 0, max: 4, step: 1, initial: 0 }],
+  bindings: [{ ...profile.bindings[0], mode: "absolute" }] };
+  await page.getByText("Profile JSON", { exact: true }).click();
+  await page.getByLabel("Profile JSON", { exact: true }).fill(JSON.stringify(independent));
+  await page.getByRole("button", { name: "Load JSON", exact: true }).click();
+  await page.getByRole("button", { name: "Read DSP values" }).click();
+  await page.getByRole("button", { name: "Enable live" }).click();
+  await page.getByRole("slider", { name: "spare" }).fill("2");
+  assert.deepEqual(await page.evaluate(() => writes), []);
+});

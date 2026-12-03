@@ -25,7 +25,7 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
   page.setDefaultTimeout(5000);
   const adapter = `export function createHost() {
     const firmware = 'FIR408 V0113P';
-    const reads = ['status','channel-status','meters','capabilities','limiters-json','links-json'];
+    const reads = ['status','channel-status','meters','capabilities','limiters-json','links-json','input-compressors-json'];
     const identity = 'binding-1';
     let version = 21, gain = -6, threshold = -12;
     window.writes = [];
@@ -71,6 +71,10 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
         if (operation === 'links-json') {
           const independent = channel => ({ channel, state:'independent', owner:null, members:[] });
           return {...snapshot, inputs:[independent('InA')], outputs:[independent('Out1')]};
+        }
+        if (operation === 'input-compressors-json') {
+          window.compressorReads = (window.compressorReads ?? 0) + 1;
+          return {...snapshot, inputs:[{channel:'InA',threshold_db:-28.5,attack_ms:25}]};
         }
         if (operation === 'limiters-json') return {...snapshot, outputs:[{channel:'Out1',threshold_db:threshold,
           ratio:15,attack_ms:5,release_ms:150,knee_db:3,writable:true}]};
@@ -357,6 +361,7 @@ test("sharing requires applied edits and the current browser copy, and permits r
   await json.fill(savedJson);
   await editor.getByRole("button", { name: "Add fader", exact: true }).click();
   const targets = editor.locator(".surface-target-form");
+  await targets.getByLabel("Target function").selectOption("Limiter");
   await targets.getByLabel("Target parameter").selectOption("limiter-threshold");
   await share.click();
   assert.match(await result.innerText(), /Add DSP target/);
@@ -414,6 +419,7 @@ test("sharing keeps a visible pending DSP target across a fader rename until it 
   const result = editor.locator(".surface-editor-shell > [role=status]");
 
   await addFader.click();
+  await targets.getByLabel("Target function").selectOption("Limiter");
   await parameter.selectOption("limiter-threshold");
   await label.fill("Limit");
   await label.press("Tab");
@@ -428,6 +434,7 @@ test("sharing keeps a visible pending DSP target across a fader rename until it 
     [["Out1", "limiter-threshold"]]);
 
   await addFader.click();
+  await targets.getByLabel("Target function").selectOption("Limiter");
   await parameter.selectOption("limiter-threshold");
   await addTarget.click();
   const combine = editor.getByRole("button", { name: "Add offsets" });
@@ -451,4 +458,22 @@ test("hosts without a surface publisher retain the local editor", async t => {
     await editor.getByRole("button", { name: "Save surface" }).click();
     await editor.getByText("Surface saved in this browser", { exact: true }).waitFor();
   }
+});
+
+test("two read-only input compressor tiles show the current threshold and attack from one DSP read", async t => {
+  const page = await openConsole(t, true);
+  await page.locator('#connection[data-state="online"]').waitFor();
+  await page.locator("#nav-surfaces").click();
+  const surface = { version: 1, id: "compressor", name: "Compressor readings", scenes: [],
+    profile: { version: 1, name: "Readings", nodes: [], bindings: [] },
+    widgets: ["threshold", "attack"].map(id =>
+      ({ id, type: "value", channel: "InA", parameter: "compressor-" + id, label: id })) };
+  await page.locator("#view-surfaces input[type=file]").setInputFiles({
+    name: "readings.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(surface)),
+  });
+  await page.getByRole("button", { name: "Open control window", exact: true }).click();
+  await page.locator('[data-surface-widget="threshold"]').getByText("-28.5 dB").waitFor();
+  await page.locator('[data-surface-widget="attack"]').getByText("25 ms").waitFor();
+  assert.equal(await page.evaluate(() => window.compressorReads), 1);
+  assert.deepEqual(await page.evaluate(() => writes), []);
 });
