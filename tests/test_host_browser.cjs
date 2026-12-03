@@ -229,7 +229,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.waitForFunction(() => window.sent.value === "-8");
   assert.equal(await page.evaluate(()=>window.sent.settings_version),"10");
   await out.getByText("Command accepted · Readback pending").waitFor();
-  await out.locator(".gain-form input:enabled").waitFor();
+  await out.locator(".gain-form input[type=range]:enabled").waitFor();
   await page.evaluate(() => { window.verifyGain = true; });
   await previewGain(slider, "71.4");
   assert.equal(await slider.inputValue(), "71");

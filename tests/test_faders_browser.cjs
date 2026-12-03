@@ -342,10 +342,8 @@ test("a surface gain fader sends consecutive releases and displays the confirmed
   assert.equal(await meter.evaluate(element => element.value), -22);
   const fader = page.getByRole("slider", { name: "Master trim" });
   assert.equal(await fader.getAttribute("aria-description"), "Relative adjustment");
-  assert.equal(await fader.isDisabled(), true);
-  assert.deepEqual(await page.evaluate(() => writes), []);
-  await page.getByRole("button", { name: "Enable live", exact: true }).click();
-  await page.getByRole("button", { name: "Disable live" }).waitFor();
+  await page.locator('[data-surface-phase="live"]').waitFor();
+  assert.equal(await page.getByRole("button", { name: /Enable live|Disable live/ }).count(), 0);
   assert.deepEqual(await page.evaluate(() => writes), []);
   await fader.fill("-3");
   const gain = page.locator('[data-surface-widget="gain"] .surface-widget-value');
@@ -354,14 +352,11 @@ test("a surface gain fader sends consecutive releases and displays the confirmed
   await gain.getByText("-12 dB", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => writes.map(({operation, channel, value}) => [operation, channel, value])),
     [["gain", "Out1", "-9"], ["gain", "Out1", "-12"]]);
-  await page.getByRole("button", { name: "Disable live" }).click();
-  assert.equal(await fader.isDisabled(), true);
   await page.getByRole("button", { name: "Close control window" }).click();
   await page.locator("#sidebar-shortcuts").getByRole("button", { name: "Soundcheck surface" }).click();
   await page.waitForFunction(() => document.querySelector('[data-surface-widget="trim"] input')?.value === "-6");
-  assert.equal(await fader.isDisabled(), true);
+  assert.ok(await fader.isEnabled());
   assert.equal(await page.evaluate(() => writes.length), 2);
-  await page.getByRole("button", { name: "Enable live", exact: true }).click();
   await fader.fill("-7");
   await gain.getByText("-13 dB", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => writes.length), 3);
@@ -371,7 +366,6 @@ test("a surface gain fader sends consecutive releases and displays the confirmed
   await page.getByText("DSP values changed. Fader positions were reset.").waitFor();
   assert.equal(await fader.inputValue(), "0");
   assert.equal(await page.evaluate(() => writes.length), 3);
-  await page.getByRole("button", { name: "Enable live", exact: true }).click();
   await fader.fill("-2");
   await gain.getByText("-22 dB", { exact: true }).waitFor();
 });
