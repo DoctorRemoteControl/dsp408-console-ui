@@ -199,8 +199,9 @@ test("an output with gain-only rights scrolls on the fader and writes once on ho
   const center = () => lane.evaluate(el => el.scrollIntoView({block:"center"}));
   await center();
   const before = await page.evaluate(() => scrollY);
+  await page.evaluate(() => document.addEventListener("scrollend", () => { window.gainScrollEnd = scrollY; }));
   await swipeOn(page, lane, -70);
-  await page.waitForFunction(y => scrollY > y + 20, before);
+  await page.waitForFunction(y => window.gainScrollEnd > y + 20, before);
   assert.equal(await page.evaluate(() => window.gainWrites?.length ?? 0), 0);
   await center();
   const box = await lane.boundingBox();

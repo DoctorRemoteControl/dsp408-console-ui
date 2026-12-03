@@ -35,8 +35,10 @@ the change to the DSP. The dashed trace also previews a selected bypassed band. 
 
 ## FIR Painter
 
-Choose **Inputs** or **Outputs**, select a FIR408 channel and open **Channel → FIR Painter**.
-**Offline FIR Painter** also opens without a connected processor. Drag a point on the logarithmic
+Choose **Inputs** or **Outputs**, select a supported FIR408 channel and open **Channel → FIR → Draw filter**.
+For a standalone design, open **Device settings → Tools → FIR Painter**. With no DSP connected,
+**Tools** is on the connection screen. A bookmark ending in `#fir-painter` opens the standalone editor directly.
+Drag a point on the logarithmic
 frequency axis or enter its frequency and gain. The graph overlays the requested response and the
 response calculated from the exported 512-tap, 96 kHz linear-phase filter. Its delay is 2.67 ms.
 The editor keeps separate drafts for each channel while the page is open.
@@ -44,8 +46,9 @@ The editor keeps separate drafts for each channel while the page is open.
 Load a 512-coefficient TXT file to compare another filter. A two-column Hz/dB measurement or a
 FIR Tools response CSV adds measured and predicted response curves on their own level scale.
 Export the design as a DSP-compatible TXT file. On a channel with verified upload support,
-**Prepare channel transfer** places it in the channel import form. Review the channel and filter
-name there and confirm **Import FIR file** to write it.
+**Prepare channel transfer** places it in the channel import form. To use an existing TXT file,
+choose **FIR → Import file** on that channel. Review the channel and filter name, then confirm
+**Import FIR file** to write it.
 
 ## Multiple DSPs
 

@@ -146,7 +146,7 @@ test("the C50 reads its cached directory without borrowing a live session for th
   const list = panel.locator(".preset-list-scroll");
   await list.evaluate(node => {
     node.scrollTop = node.scrollHeight;
-    window.scrollBy(0, node.getBoundingClientRect().top - 285);
+    node.scrollIntoView({block:"end"});
   });
   const { x, y, width, height } = await list.boundingBox();
   const point = { x: x + width / 2, y: y + height / 2 };

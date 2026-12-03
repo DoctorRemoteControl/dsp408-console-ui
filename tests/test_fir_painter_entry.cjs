@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { chromium } = require("playwright-core");
+const { navigate, selectChannel } = require("./console-navigation.js");
 
 const adapter = `export function createHost() {
   const params = new URLSearchParams(location.search);
@@ -44,23 +45,41 @@ async function open(t, query) {
 test("the offline painter opens with no DSP and on profiles without a FIR signal path", async t => {
   const page = await open(t, "offline");
   await page.locator("#host-connect").waitFor();
-  await page.locator("#open-offline-fir").click();
+  const tools = page.getByRole("region", {name:"Tools", exact:true});
+  const offlinePainter = tools.getByRole("button", {name:"FIR Painter", exact:true});
+  await offlinePainter.click();
   await page.locator("dialog.fir-painter[open]").waitFor();
   assert.equal(await page.getByRole("button", {name:"Prepare channel transfer"}).count(),0);
   assert.deepEqual(await page.evaluate(() => window.sent), []);
   await page.goto("http://painter.test/?host=desktop&lang=en&classic");
   await page.locator("#nav-inputs").click();
   await page.locator("#channel-controls .channel-basic-fields").waitFor();
-  assert.equal(await page.locator("#channel-controls .channel-painter-launch:visible").count(), 0);
-  assert.ok(await page.locator("#open-offline-fir").isVisible());
+  assert.equal(await page.getByRole("region", {name:"FIR", exact:true}).count(), 0);
+  assert.ok(await tools.isHidden());
+  assert.equal(await page.getByRole("button", {name:/FIR Painter/i}).count(), 0);
+  await page.setViewportSize({width:390,height:844});
+  await navigate(page, "#nav-diagnostics");
+  await offlinePainter.click();
+  await page.getByRole("dialog", {name:"FIR Painter", exact:true}).waitFor();
+  assert.equal(await page.getByRole("button", {name:"Prepare channel transfer"}).count(),0);
   await page.goto("http://painter.test/?host=desktop&lang=de&offline#fir-painter");
-  await page.getByRole("dialog").waitFor();
+  await page.getByRole("dialog", {name:"FIR-Painter", exact:true}).waitFor();
+  await page.goto("http://painter.test/?host=desktop&lang=de");
+  await selectChannel(page, "Out8");
+  const fir = page.getByRole("region", {name:"FIR", exact:true});
+  await fir.getByRole("button", {name:"Filter zeichnen"}).waitFor();
+  await fir.getByRole("button", {name:"Datei importieren"}).click();
+  await fir.getByLabel("FIR-Datei", {exact:true}).waitFor();
 });
 
 test("a design is staged on the reviewed FIR channel, and only confirmation submits the 512 taps", async t => {
   const page = await open(t, "");
   await page.locator("#nav-outputs").click();
-  const launch = page.locator("#channel-controls .channel-painter-launch");
+  const fir = page.getByRole("region",{name:"FIR", exact:true});
+  const launch = fir.getByRole("button",{name:"Draw filter"});
+  const importFile = fir.getByRole("button",{name:"Import file", exact:true});
+  await launch.waitFor();
+  assert.ok(await importFile.isHidden());
   await launch.click();
   const dlg = page.locator("dialog.fir-painter[open]");
   await dlg.waitFor();
@@ -68,7 +87,18 @@ test("a design is staged on the reviewed FIR channel, and only confirmation subm
   await page.keyboard.press("Escape");
   await page.locator('[data-channel-tab="Out8"]').click();
   const submit = page.locator("#channel-controls form").getByRole("button",{name:"Import FIR file"});
-  await submit.waitFor();
+  await importFile.waitFor();
+  assert.ok(await submit.isHidden());
+  await importFile.click();
+  const file = fir.getByLabel("FIR file", {exact:true});
+  await file.setInputFiles({name:"short.txt", mimeType:"text/plain", buffer:Buffer.from("1\n0\n")});
+  await fir.getByText(/Expected 512 FIR coefficients/).waitFor();
+  assert.ok(await submit.isDisabled());
+  await file.setInputFiles({name:"impulse.txt", mimeType:"text/plain", buffer:Buffer.from("1\n" + "0\n".repeat(511))});
+  await fir.getByText("“impulse.txt” · 512 FIR coefficients").waitFor();
+  assert.ok(await submit.isEnabled());
+  assert.deepEqual(await page.evaluate(() => window.sent),[]);
+  await importFile.click();
   await launch.click();
   await dlg.getByRole("button",{name:"Prepare channel transfer"}).click();
   await dlg.waitFor({state:"hidden"});
@@ -121,7 +151,7 @@ test("C50 offers drawing on HTTP and invalidates a prepared upload when the HTTP
     await page.goto(protocol+"://painter-c50.test:"+port+"/?lang=en");
     await page.locator('#connection[data-state="online"]').waitFor();
     await page.locator("#nav-inputs").click();
-    await page.locator(".channel-painter-launch").click();
+    await page.getByRole("button",{name:"Draw filter"}).click();
     await page.locator("dialog.fir-painter[open]").waitFor();
   }
   const prepare = page.getByRole("button",{name:"Prepare channel transfer"});
@@ -136,7 +166,7 @@ test("C50 offers drawing on HTTP and invalidates a prepared upload when the HTTP
   await page.getByText("DSP settings changed · Review the current settings and select the FIR file again").waitFor();
   assert.ok(await submit.isDisabled());
   assert.deepEqual(posts,[]);
-  await page.locator(".channel-painter-launch").click();
+  await page.getByRole("button",{name:"Draw filter"}).click();
   await prepare.click();
   page.once("dialog", dialog => dialog.accept());
   await submit.click();
