@@ -25,8 +25,10 @@ and moved between consoles as JSON. [Fader profiles and a reusable example](docs
 **Control surfaces** opens the surface library. Use **Edit** to arrange
 faders, buttons and displays in a grid and set DSP targets directly for each fader.
 Preview changes in the editor and select **Save surface** to update the library.
-Use **Open control window** to run a saved surface in a dedicated view. The
-menu on each library card offers duplication, JSON export and deletion.
+Saved surfaces appear by name in the desktop sidebar and as tiles on the phone overview.
+Select one to open its controls directly. Use **Unpin surface** or **Pin surface** in its
+library card menu to choose which shortcuts appear on this browser. The menu also offers
+duplication, JSON export and deletion.
 [Surface JSON and example](docs/surface-layout.md)
 
 In **PEQ**, the graph previews the response while you drag a point. Release it to send

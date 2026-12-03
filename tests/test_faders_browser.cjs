@@ -282,6 +282,54 @@ async function expectOfflinePreview(page) {
   assert.equal(await page.locator('[data-fader-mode="live"]').count(), 0);
 }
 
+for (const connected of [true, false]) {
+  test(`saved surfaces open with one click on desktop and phone, connected=${connected}`, async t => {
+    const page = await openConsole(t, connected);
+    // Library data written before shortcuts existed.
+    await page.evaluate(() => localStorage.setItem("dsp408.ui.surfaceLibrary.v1", JSON.stringify({
+      selected: "house", surfaces: ["House", "Stage"].map(name => ({
+        version: 1, id: name.toLowerCase(), name, columns: 2,
+        profile: { version: 1, name, nodes: [], bindings: [] }, widgets: [], scenes: [],
+      })),
+    })));
+    await page.reload();
+    const desktop = page.locator(connected ? "#sidebar-slot" : "#offline-shortcuts");
+    const direct = (root, name) => root.getByRole("button", { name, exact: true });
+    const window = page.getByRole("dialog", { name: "Stage", exact: true });
+    await direct(desktop, "Stage").click();
+    await window.waitFor();
+    assert.deepEqual(await page.evaluate(() => globalThis.writes), []);
+    await window.getByRole("button", { name: "Close control window" }).click();
+    assert.equal(await direct(desktop, "Stage").evaluate(el => el === document.activeElement), true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const home = page.locator(connected ? "#home-shortcuts" : "#offline-shortcuts");
+    await direct(home, "Stage").click();
+    await window.waitFor();
+    await window.getByRole("button", { name: "Close control window" }).click();
+    if (connected) {
+      await page.locator("#navigation-menu").click();
+      await direct(page.locator("#navigation-drawer"), "House").click();
+      const house = page.getByRole("dialog", { name: "House", exact: true });
+      await house.waitFor();
+      assert.equal(await page.locator("#navigation-drawer").isVisible(), false);
+      await house.getByRole("button", { name: "Close control window" }).click();
+    }
+    await page.setViewportSize({ width: 1200, height: 850 });
+    await page.locator(connected ? "#nav-surfaces" : "#open-offline-surfaces").click();
+    const card = page.locator('[data-surface-id="stage"]');
+    await card.locator("summary").click();
+    await card.getByRole("button", { name: "Unpin surface" }).click();
+    assert.equal(await direct(desktop, "Stage").count(), 0);
+    await page.reload();
+    await direct(desktop, "House").waitFor();
+    assert.equal(await direct(desktop, "Stage").count(), 0);
+    await page.locator(connected ? "#nav-surfaces" : "#open-offline-surfaces").click();
+    await card.locator("summary").click();
+    await card.getByRole("button", { name: "Pin surface" }).click();
+    await direct(desktop, "Stage").waitFor();
+  });
+}
+
 test("the console surface tab shows host metering and sends an explicitly enabled scene", async context => {
   const page = await openConsole(context, true, {unversionedMeters: true});
   await page.locator('#connection[data-state="online"]').waitFor();
