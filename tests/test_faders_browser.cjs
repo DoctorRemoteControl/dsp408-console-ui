@@ -17,7 +17,8 @@ const profile = {
   ],
 };
 
-async function openConsole(context, connected, { exposeAssistant = false, openai, unversionedMeters = false } = {}) {
+async function openConsole(context, connected, { exposeAssistant = false, openai, unversionedMeters = false,
+  sharing = false, lang = "en" } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   context.after(() => browser.close());
   const page = await browser.newPage();
@@ -35,6 +36,7 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
         deviceId: 'rack', identity, inputs: ['InA'], outputs: ['Out1'], reads, writes: ['gain', 'limiter'],
         target: {id:'rack', transport:'registered'} }),
       listTargets: () => [{id:'rack', label:'Rack'}],
+      ...(${sharing} ? { getSurfacePublisher: async () => window.surfacePublisher } : {}),
       async request(operation, {method, body, deviceId, identity: binding, faderBinding, signal}) {
         if (deviceId !== 'rack' || binding !== identity) throw Error('Wrong DSP');
         const snapshot = { firmware, settings_version: String(version) };
@@ -91,7 +93,7 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
     const contentType = { ".html": "text/html", ".css": "text/css", ".json": "application/json" }[path.extname(file)];
     await route.fulfill({ body, contentType: contentType ?? "text/javascript" });
   });
-  await page.goto(origin + "/?host=desktop&lang=en");
+  await page.goto(origin + "/?host=desktop&lang=" + lang);
   return page;
 }
 
@@ -296,4 +298,112 @@ test("the console surface tab shows host metering and sends an explicitly enable
   assert.deepEqual(await page.evaluate(() => writes.map(({operation, channel, value}) => [operation, channel, value])),
     [["gain", "Out1", "-12"]]);
   await page.locator('[data-surface-widget="gain"] .surface-widget-value', { hasText: /^-12 dB$/ }).waitFor();
+});
+
+for (const connected of [true, false]) {
+  test(`sharing a new surface saves the current layout ${connected ? "from the connected console" : "from the offline tools"}`, async t => {
+    const page = await openConsole(t, connected, { sharing: true, lang: connected ? "en" : "de" });
+    await page.evaluate(() => {
+      window.surfacePublisher = async compiled => {
+        const saved = JSON.parse(localStorage.getItem("dsp408.ui.surfaceLibrary.v1")).surfaces[0];
+        window.shared = { surface: compiled.surface, saved, widget: compiled.widgets[0].label };
+      };
+    });
+    await page.locator(connected ? "#nav-surfaces" : "#open-offline-surfaces").click();
+    await page.getByRole("button", { name: connected ? "New surface" : "Neue Bedienoberfläche" }).click();
+    const editor = page.getByRole("dialog");
+    await editor.getByRole("button", { name: connected ? "Add fader" : "Fader hinzufügen", exact: true }).click();
+    await editor.getByLabel(connected ? "Element label" : "Elementbeschriftung").fill("FOH");
+    const toolbar = editor.locator("header").filter({ has: page.getByRole("button", {
+      name: connected ? "Save surface" : "Bedienoberfläche speichern", exact: true,
+    }) });
+    assert.equal(await toolbar.count(), 1);
+    await toolbar.getByRole("button", { name: connected ? "Share" : "Freigeben", exact: true }).click();
+    const { surface, saved, widget } = await page.evaluate(() => window.shared);
+    assert.deepEqual(surface, saved);
+    assert.equal(widget, "FOH");
+    assert.equal(await editor.isVisible(), true);
+    assert.deepEqual(await page.evaluate(() => writes), []);
+  });
+}
+
+test("sharing requires applied edits and the current browser copy, and permits retry after cancel or failure", async t => {
+  const page = await openConsole(t, false, { sharing: true });
+  await page.evaluate(() => {
+    window.shareAttempts = 0;
+    window.surfacePublisher = async () => {
+      ++window.shareAttempts;
+      if (window.shareAttempts === 1) return false;
+      if (window.shareAttempts === 2) throw Error("Permission expired");
+    };
+  });
+  await page.locator("#open-offline-surfaces").click();
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog");
+  const share = editor.getByRole("button", { name: "Share", exact: true });
+  const result = editor.locator(".surface-editor-shell > [role=status]");
+  const name = editor.getByLabel("Surface name", { exact: true });
+  await name.fill(" ");
+  await share.click();
+  assert.equal(await name.evaluate(field => field.validity.valid), false);
+  await name.fill("Stage");
+  await name.press("Tab");
+  await editor.getByText("Surface JSON", { exact: true }).click();
+  const json = editor.getByRole("textbox", { name: "Surface JSON" });
+  const savedJson = await json.inputValue();
+  await json.fill("{");
+  await share.click();
+  assert.match(await result.innerText(), /Apply the JSON changes/);
+  await json.fill(savedJson);
+  await editor.getByRole("button", { name: "Add fader", exact: true }).click();
+  const targets = editor.locator(".surface-target-form");
+  await targets.getByLabel("Target parameter").selectOption("limiter-threshold");
+  await share.click();
+  assert.match(await result.innerText(), /Add DSP target/);
+  await targets.getByRole("button", { name: "Add DSP target" }).click();
+  await editor.getByText("Advanced", { exact: true }).click();
+  await editor.getByLabel("Node label").fill("Additional control");
+  await share.click();
+  assert.match(await result.innerText(), /Add node/);
+  await editor.getByRole("button", { name: "Add node", exact: true }).click();
+  await editor.getByLabel("Binding source").selectOption("node1");
+  await share.click();
+  assert.match(await result.innerText(), /Add binding/);
+  await editor.getByRole("button", { name: "Add binding", exact: true }).click();
+  await editor.getByText("Scenes", { exact: true }).click();
+  const sceneName = editor.getByLabel("Scene name", { exact: true });
+  await sceneName.fill("Quiet");
+  await share.click();
+  assert.match(await result.innerText(), /Add scene/);
+  assert.equal(await page.evaluate(() => window.shareAttempts), 0);
+  await editor.getByRole("button", { name: "Add scene", exact: true }).click();
+
+  await share.click();
+  assert.doesNotMatch(await result.innerText(), /Surface shared/);
+  assert.equal(await share.isEnabled(), true);
+  await share.click();
+  assert.equal(await result.innerText(), "Permission expired");
+  await share.click();
+  await result.getByText("Surface shared", { exact: true }).waitFor();
+  await page.evaluate(() => {
+    const key = "dsp408.ui.surfaceLibrary.v1";
+    const library = JSON.parse(localStorage.getItem(key));
+    library.surfaces[0].name = "Another tab";
+    localStorage.setItem(key, JSON.stringify(library));
+  });
+  await share.click();
+  assert.match(await result.innerText(), /changed in another tab/);
+  assert.equal(await page.evaluate(() => window.shareAttempts), 3);
+});
+
+test("hosts without a surface publisher retain the local editor", async t => {
+  for (const sharing of [false, true]) {
+    const page = await openConsole(t, false, { sharing });
+    await page.locator("#open-offline-surfaces").click();
+    await page.getByRole("button", { name: "New surface" }).click();
+    const editor = page.getByRole("dialog");
+    assert.equal(await editor.getByRole("button", { name: "Share", exact: true }).count(), 0);
+    await editor.getByRole("button", { name: "Save surface" }).click();
+    await editor.getByText("Surface saved in this browser", { exact: true }).waitFor();
+  }
 });
