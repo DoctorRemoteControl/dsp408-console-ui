@@ -28,6 +28,7 @@ async function openConsole(context, connected, { exposeAssistant = false, openai
     const reads = ['status','channel-status','meters','capabilities','limiters-json','links-json','input-compressors-json'];
     const identity = 'binding-1';
     let version = 21, gain = -6, threshold = -12;
+    window.setExternalGain = value => { gain = value; version++; };
     window.writes = [];
     const channel = id => ({id, name:id, gain_db:id==='Out1' ? gain : 0, muted:false, phase:'normal',
       delay_ms:0, level_db:-22, clip:false, limiter_active:false});
@@ -330,7 +331,7 @@ for (const connected of [true, false]) {
   });
 }
 
-test("the console surface tab shows host metering and sends an explicitly enabled scene", async context => {
+test("a surface gain fader sends consecutive releases and displays the confirmed host readback", async context => {
   const page = await openConsole(context, true, {unversionedMeters: true});
   await page.locator('#connection[data-state="online"]').waitFor();
   await page.locator("#nav-surfaces").click();
@@ -339,17 +340,40 @@ test("the console surface tab shows host metering and sends an explicitly enable
   const meter = page.locator('[data-surface-widget="level"] meter');
   await meter.waitFor();
   assert.equal(await meter.evaluate(element => element.value), -22);
-  const scene = page.locator('[data-surface-scene="soundcheck"]');
-  await scene.click();
+  const fader = page.getByRole("slider", { name: "Master trim" });
+  assert.equal(await fader.getAttribute("aria-description"), "Relative adjustment");
+  assert.equal(await fader.isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => writes), []);
-  await page.locator("[data-surface-tools-toggle]").click();
-  await page.locator("[data-surface-capture]").click();
-  await page.locator("[data-surface-enable]").click();
-  await scene.click();
-  await page.waitForFunction(() => window.writes.length === 1);
+  await page.getByRole("button", { name: "Enable live", exact: true }).click();
+  await page.getByRole("button", { name: "Disable live" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => writes), []);
+  await fader.fill("-3");
+  const gain = page.locator('[data-surface-widget="gain"] .surface-widget-value');
+  await gain.getByText("-9 dB", { exact: true }).waitFor();
+  await fader.fill("-6");
+  await gain.getByText("-12 dB", { exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => writes.map(({operation, channel, value}) => [operation, channel, value])),
-    [["gain", "Out1", "-12"]]);
-  await page.locator('[data-surface-widget="gain"] .surface-widget-value', { hasText: /^-12 dB$/ }).waitFor();
+    [["gain", "Out1", "-9"], ["gain", "Out1", "-12"]]);
+  await page.getByRole("button", { name: "Disable live" }).click();
+  assert.equal(await fader.isDisabled(), true);
+  await page.getByRole("button", { name: "Close control window" }).click();
+  await page.locator("#sidebar-shortcuts").getByRole("button", { name: "Soundcheck surface" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-surface-widget="trim"] input')?.value === "-6");
+  assert.equal(await fader.isDisabled(), true);
+  assert.equal(await page.evaluate(() => writes.length), 2);
+  await page.getByRole("button", { name: "Enable live", exact: true }).click();
+  await fader.fill("-7");
+  await gain.getByText("-13 dB", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => writes.length), 3);
+  await page.getByRole("button", { name: "Close control window" }).click();
+  await page.evaluate(() => setExternalGain(-20));
+  await page.locator("#sidebar-shortcuts").getByRole("button", { name: "Soundcheck surface" }).click();
+  await page.getByText("DSP values changed. Fader positions were reset.").waitFor();
+  assert.equal(await fader.inputValue(), "0");
+  assert.equal(await page.evaluate(() => writes.length), 3);
+  await page.getByRole("button", { name: "Enable live", exact: true }).click();
+  await fader.fill("-2");
+  await gain.getByText("-22 dB", { exact: true }).waitFor();
 });
 
 for (const connected of [true, false]) {

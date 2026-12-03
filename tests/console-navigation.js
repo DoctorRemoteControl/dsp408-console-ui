@@ -1,5 +1,6 @@
 async function openNavigation(page) {
-  const menu = page.locator("#navigation-menu");
+  const menu = page.locator("#navigation-menu:enabled");
+  await menu.waitFor({ state: "attached" });
   if (await menu.isVisible() && !await page.locator("#navigation-drawer").isVisible()) {
     await menu.click();
   }

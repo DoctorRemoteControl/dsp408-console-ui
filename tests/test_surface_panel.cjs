@@ -132,10 +132,8 @@ test("Opening a saved surface fills the window and keeps editor and DSP setup be
   assert.equal(await columns(), 1);
   await page.setViewportSize({ width: 1000, height: 800 });
   assert.equal(await columns(), 3);
-  await workspace.getByRole("button", { name: "Soundcheck" }).click();
+  assert.equal(await workspace.getByRole("button", { name: "Soundcheck" }).isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => [captures, writes]), [0, []]);
-  await workspace.locator("[data-surface-tools-toggle]").click();
-  await workspace.getByRole("button", { name: "Read DSP values" }).click();
   await workspace.locator("[data-surface-enable]").click();
   await workspace.getByRole("button", { name: "Soundcheck" }).click();
   assert.equal(await page.evaluate(() => writes.length), 1);
@@ -146,8 +144,6 @@ test("Opening a saved surface fills the window and keeps editor and DSP setup be
 });
 
 async function beginLive(page) {
-  await page.locator("[data-surface-tools-toggle]").click();
-  await page.locator("[data-surface-capture]").click();
   await page.locator("[data-surface-enable]").click();
 }
 
@@ -308,7 +304,7 @@ test("A permitted widget writes its own relative outputs only after explicit liv
   await page.evaluate(() => changeReading(-7));
   await page.locator("[data-surface-widget=meter]").getByText("-7 dB").waitFor();
   const scene = page.getByRole("button", { name: "Soundcheck" });
-  await scene.click();
+  assert.equal(await scene.isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => writes), []);
   await beginLive(page);
   assert.equal(await trim.inputValue(), "1");
@@ -328,7 +324,7 @@ test("A permitted widget writes its own relative outputs only after explicit liv
   ]);
   assert.equal(await page.locator('[data-state="confirmed"]').count(), 1);
   assert.equal(await page.locator('[data-state="not-sent"]').count(), 1);
-  await scene.click();
+  assert.equal(await scene.isDisabled(), true);
   await page.evaluate(() => remount());
   assert.equal((await page.evaluate(() => writes)).length, 2);
 });
@@ -341,7 +337,7 @@ test("A device change clears live enable and an unavailable sample clears the re
   assert.equal(await page.locator("[data-surface-disable]").isVisible(), false);
   assert.equal(await page.getByRole("meter", { name: "Level" }).isVisible(), false);
   await page.locator("[data-surface-widget=device]").getByText("Nicht verfügbar").waitFor();
-  await page.getByRole("button", { name: "Soundcheck" }).click();
+  assert.equal(await page.getByRole("button", { name: "Soundcheck" }).isDisabled(), true);
   assert.deepEqual(await page.evaluate(() => writes), []);
 });
 
@@ -598,6 +594,7 @@ test("absolute PEQ fader retains its band, bounds and units through playback", a
   assert.ok(Number(await slider.getAttribute("max")) >= 2000);
   assert.ok(Number(await slider.inputValue()) >= 20);
   assert.match(await slider.getAttribute("aria-valuetext"), /Hz/);
+  assert.equal(await slider.getAttribute("aria-description"), "Absolute target");
   await editor.getByRole("button", { name: "Save surface" }).click();
   await editor.getByRole("button", { name: "Close UI editor" }).click();
   await cardNamed(page, "Untitled surface").getByRole("button", { name: "Open control window" }).click();
