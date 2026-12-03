@@ -1,0 +1,3 @@
+# Control surface mapping targets
+
+Choose a channel, function and leaf parameter in the surface editor. A binding can set an absolute value or apply a relative offset from captured settings. Existing v1 numeric bindings retain relative semantics. Switch targets are absolute booleans. Band and matrix selectors identify a single target. Multiple channels can receive the same control and devices expose only supported writes. Value tiles, JSON, assistant tools and account permissions use the same target identity. Router writes must independently check the recipient, widget, channel, addressed field and range and preserve other fields when a device command writes a complete record.

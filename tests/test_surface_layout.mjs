@@ -161,3 +161,13 @@ test("compiles the documented surface example", async () => {
   assert.deepEqual(compiled.scenes[0].values, { master: -12, night: true });
   assert.deepEqual(compiled.channels, ["Out1"]);
 });
+
+test("selector-specific grants, readouts and both matrix channels survive a round trip", () => {
+  const b = { ...binding("enabled", "Out1", "matrix-route"), input: "InB" };
+  const display = { id: "band", label: "Band 2", type: "value", channel: "InA", parameter: "peq-q", band: 2 };
+  const compiled = compileSurface(surface({ profile: profile([toggle], [b]), widgets: [
+    { type: "button", id: "routing", label: "B to 1", control: "enabled" }, display] }));
+  assert.deepEqual(compiled.policy, [{ widget: "routing", operation: "matrix-route-InB", channel: "Out1", min: 0, max: 1 }]);
+  assert.equal(compiled.widgets[1].band, 2);
+  assert.deepEqual(new Set(compiled.channels), new Set(["InA", "InB", "Out1"]));
+});

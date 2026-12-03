@@ -4,7 +4,7 @@ Export a surface as JSON to reuse its layout, virtual fader profile and named sc
 
 Open the library under **Control surfaces**. Select **New surface** to start a draft. In the **UI editor**, add a tile and select it in the preview to edit its properties, change its width or move it within the grid. The preview uses sample values and simulates fader and scene changes. Select **Save surface** to make the draft available in the library. On a host with account-based sharing, **Share** saves the current layout in this browser and opens the account assignment. Apply pending JSON, scene, mapping and DSP target edits before sharing. Each saved surface has a menu with actions to duplicate, export and delete it.
 
-A new fader has its own virtual control. Under **DSP targets**, choose a channel and parameter and select **Add DSP target**. For example, add **Out1 → Gain** and **Out1 → Limiter threshold** to make one fader adjust both. If a target is already mapped to a different fader, **Add offsets** combines the contributions after you confirm. **Advanced** provides the full graph editor and profile JSON.
+A new fader has its own virtual control. Under **DSP targets**, choose a channel, function and parameter, plus the band or input for PEQ and matrix targets and select **Add DSP target**. For example, add **Out1 → Gain** and **Out1 → Limiter threshold** to make one fader adjust both. If a target is already mapped to a different fader, **Add offsets** combines the contributions after you confirm. **Advanced** provides the full graph editor and profile JSON.
 
 The **Gain and limiter template** provides a linked trim for gain and one limiter, a second trim for all supported output limiters, and displays for the affected channel. When created offline the template includes all eight outputs. Check the bindings if your DSP exposes fewer outputs.
 
@@ -14,7 +14,7 @@ The **Gain and limiter template** provides a linked trim for gain and one limite
 
 Each object has `version` (the integer `1`), `id`, `name`, `profile`, `widgets` and `scenes`. The optional `columns` sets the grid width from 1 to 6 and defaults to 2. A layout can contain up to 64 widgets and 64 scenes. Surface, widget and scene IDs start with a lowercase ASCII letter or digit and use up to 24 lowercase letters, digits or hyphens. Widget and scene IDs are unique within their respective lists. Keep widget IDs stable when editing a C50 published surface because assignments name individual widgets.
 
-`profile` is a [virtual fader profile](fader-mappings.md). Its node IDs follow the profile's own syntax. All bindings address the selected DSP. A profile can combine `@selected` with one exact device ID, in which case that device must be selected. A channel can have one binding per parameter.
+`profile` is a [virtual fader profile](fader-mappings.md). Its node IDs follow the profile's own syntax. All bindings address the selected DSP. A profile can combine `@selected` with one exact device ID, in which case that device must be selected. Each channel, parameter and optional selector together identify one target.
 
 Each widget has `id`, `type`, `label` and an optional `span` from 1 to the grid width. The default span is 1. List order determines placement.
 
@@ -26,12 +26,12 @@ Select **Tile icon** to put a symbol next to a tile's label in the preview and c
 | `button` | `control`, the ID of a `switch` node, or `scene`, the ID of a scene | Toggles a switch or applies a scene |
 | `meter` | `channel` | Shows its signal level |
 | `indicator` | `source` equal to `online`, or `source` equal to `clip` with a `channel` | Shows connection or channel clipping status |
-| `value` | `channel` and `parameter` equal to `gain` or `limiter-threshold` | Shows a current setting |
+| `value` | `channel` and `parameter`, plus `band` for PEQ or `input` for matrix values | Shows a current setting |
 
 Channel IDs are `InA` to `InD` and `Out1` to `Out8`. Limiter thresholds are available on outputs. Names and labels contain up to 128 printable characters.
 
 A scene contains `id`, `name` and `values`. Each `values` key names a virtual fader or switch, with a number within that fader's range or a Boolean value for a switch. When triggered, a scene changes the listed positions and preserves the other current virtual positions.
 
-Faders and buttons can set `limits` with `gain` or `limiter-threshold` entries, each an object with `min` and `max`. These are absolute DSP values in dB. Defaults are −60 to +12 dB for gain and −90 to +20 dB for limiter thresholds. A widget can apply values only to settings connected through its virtual controls and the profile graph. A write also has to satisfy the DSP's own supported range. Capture, review and enable live operation before using controls on the DSP.
+Faders and buttons can set `limits` with entries keyed by the mapping parameter, each an object with `min` and `max`. These are absolute DSP values in the unit of that parameter, including for relative bindings. Defaults are −60 to +12 dB for gain and −90 to +20 dB for limiter thresholds. A widget can apply values only to settings connected through its virtual controls and the profile graph. A write also has to satisfy the DSP's own supported range. Capture, review and enable live operation before using controls on the DSP.
 
 The console checks references, types, duplicate IDs, linked expressions, scene position ranges and the relationship between `span` and `columns` when loading a surface. JSON export contains configuration. Live positions and captured DSP settings belong to the running session.

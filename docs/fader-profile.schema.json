@@ -79,18 +79,34 @@
       ],
       "unevaluatedProperties": false
     },
+    "target": {
+      "required": ["channel", "parameter"],
+      "properties": {
+        "channel": { "type": "string", "pattern": "^(?:In[A-D]|Out[1-8])$" },
+        "band": { "type": "integer", "minimum": 1, "maximum": 9 },
+        "input": { "type": "string", "pattern": "^In[A-D]$" },
+        "parameter": { "enum": ["gain", "mute", "delay", "phase", "peq-gain", "peq-frequency", "peq-q", "peq-type", "peq-bypass", "matrix-route", "matrix-gain", "gate-threshold", "gate-attack", "gate-release", "gate-hold", "compressor-threshold", "compressor-attack", "compressor-release", "compressor-ratio", "compressor-knee", "compressor-frequency", "compressor-type", "limiter-threshold", "limiter-attack", "limiter-release", "limiter-ratio", "limiter-knee"] }
+      },
+      "allOf": [
+        {"if": {"properties": {"parameter": {"enum": ["gate-threshold", "gate-attack", "gate-release", "gate-hold", "compressor-frequency", "compressor-type"]}}}, "then": {"properties": {"channel": {"pattern": "^In[A-D]$"}}}},
+        {"if": {"properties": {"parameter": {"enum": ["matrix-route", "matrix-gain", "limiter-threshold", "limiter-attack", "limiter-release", "limiter-ratio", "limiter-knee"]}}}, "then": {"properties": {"channel": {"pattern": "^Out[1-8]$"}}}},
+        {"if": {"properties": {"parameter": {"enum": ["peq-gain", "peq-frequency", "peq-q", "peq-type", "peq-bypass"]}}}, "then": {"required": ["band"]}, "else": {"not": {"required": ["band"]}}},
+        {"if": {"properties": {"parameter": {"enum": ["matrix-route", "matrix-gain"]}}}, "then": {"required": ["input"]}, "else": {"not": {"required": ["input"]}}},
+        {"if": {"properties": {"channel": {"pattern": "^In"}}}, "then": {"properties": {"band": {"maximum": 8}}}}
+      ]
+    },
     "binding": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["source", "deviceId", "channel", "parameter"],
+      "$ref": "#/$defs/target",
+      "unevaluatedProperties": false,
+      "required": ["source", "deviceId"],
       "properties": {
         "source": { "$ref": "#/$defs/id" },
         "deviceId": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" },
-        "channel": { "type": "string", "pattern": "^(?:In[A-D]|Out[1-8])$" },
-        "parameter": { "enum": ["gain", "limiter-threshold"] }
+        "mode": { "enum": ["absolute", "relative"] }
       },
-      "if": { "properties": { "parameter": { "const": "limiter-threshold" } } },
-      "then": { "properties": { "channel": { "pattern": "^Out[1-8]$" } } }
+      "if": { "properties": { "parameter": { "enum": ["mute", "phase", "peq-bypass", "matrix-route", "peq-type", "compressor-ratio", "compressor-type", "limiter-ratio"] } } },
+      "then": { "properties": { "mode": { "const": "absolute" } } }
     }
   }
 }

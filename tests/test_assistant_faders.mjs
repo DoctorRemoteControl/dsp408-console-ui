@@ -277,3 +277,22 @@ test("checks a companion job deadline again immediately before native dispatch",
   assert.deepEqual(fake.writes, []);
   assert.equal(fake.faders.status().enabled, false);
 });
+
+test("assistant changes only the requested control and reviews PEQ bands separately", async () => {
+  const { profiles } = storageFixture();
+  const nodes = [1, 2].map(n => ({ id: "band" + n, type: "fader", min: -12, max: 12, initial: 4 }));
+  const bindings = nodes.map(({ id }, i) => ({ channel: "InA", parameter: "peq-gain", band: i + 1,
+    source: id, deviceId: "@selected", mode: "absolute" }));
+  const doc = { version: 1, name: "EQ", nodes, bindings };
+  const writes = [];
+  const runtime = { describe: () => ({ deviceId: "stage", identity: "here", channels: [{ id: "InA", parameters: ["peq-gain"] }] }),
+    capture() {}, disarm() {}, apply: entries => { writes.push(...entries); return { entries, suspended: false }; } };
+  const faders = createAssistantFaders({ profiles, runtime });
+  const proposal = await faders.call("dsp_propose_fader_profile", { profile_json: JSON.stringify(doc) });
+  assert.deepEqual(proposal.targets.map(target => target.band), [1, 2]);
+  faders.apply(proposal);
+  await faders.enable();
+  const { grant_id, profile_revision } = await faders.call("dsp_read_fader_profile", {});
+  await faders.call("dsp_set_fader", { grant_id, profile_revision, control_id: "band2", value: 3 });
+  assert.deepEqual(writes, [{ ...bindings[1], offset: 3 }]);
+});

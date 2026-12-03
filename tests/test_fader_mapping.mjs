@@ -205,3 +205,33 @@ test("skips inactive computation and rejects overflow when an active result is n
   assert.equal(mapping.evaluate()[0].offset, 1);
   rejects(() => mapping.evaluate({ enabled: true }), "non-finite-result", "nodes[52]");
 });
+
+test("typed leaves keep selectors and absolute controls keep their graph value", async () => {
+  const { mappingOutputs, policyOperation, targetKey } = await import("../web/mapping-parameters.js");
+  const nodes = [{ id: "x", type: "fader", min: -12, max: 12, initial: 4 },
+    { id: "s", type: "switch", initial: true }];
+  const target = { source: "x", deviceId: "@selected", channel: "Out1", parameter: "peq-gain", band: 2 };
+  const doc = { version: 1, name: "Mix", nodes, bindings: [target, { ...target, band: 3, mode: "relative" },
+    { source: "s", deviceId: "@selected", channel: "Out1", parameter: "matrix-route", input: "InC" }] };
+  const graph = compileMapping(doc);
+  assert.deepEqual(mappingOutputs(graph.evaluate({ x: 5, s: false }), graph.evaluate()).map(b => b.offset), [5, 1, 0]);
+  assert.equal(targetKey(target), "Out1/peq-gain-2");
+  assert.equal(policyOperation(doc.bindings[2]), "matrix-route-InC");
+  for (const invalid of [{ ...target, parameter: ["peq-gain"] }, { ...target, band: 10 }, { ...target, channel: "InA", band: 9 }, { ...target, input: "InD" },
+    { ...doc.bindings[2], mode: "relative" }, { ...doc.bindings[2], source: "x" }]) {
+    assert.throws(() => compileMapping({ ...doc, bindings: [invalid] }));
+  }
+});
+
+test("the published schemas cover the same parameters and bounds as the editor", async () => {
+  const { PARAMETERS } = await import("../web/mapping-parameters.js");
+  const schema = async name => JSON.parse(await readFile(new URL("../docs/" + name + ".schema.json", import.meta.url), "utf8"));
+  const profile = await schema("fader-profile"), surface = await schema("surface-layout");
+  assert.deepEqual(profile.$defs.target.properties.parameter.enum.sort(), Object.keys(PARAMETERS).sort());
+  for (const [id, { min, max }] of Object.entries(PARAMETERS)) {
+    const ref = surface.$defs.limits.properties[id].$ref.split("/").at(-1);
+    for (const limit of Object.values(surface.$defs[ref].properties)) {
+      assert.deepEqual([limit.minimum, limit.maximum], [min, max], id);
+    }
+  }
+});
