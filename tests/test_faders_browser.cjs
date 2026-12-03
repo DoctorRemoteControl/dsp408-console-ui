@@ -396,6 +396,51 @@ test("sharing requires applied edits and the current browser copy, and permits r
   assert.equal(await page.evaluate(() => window.shareAttempts), 3);
 });
 
+test("sharing keeps a visible pending DSP target across a fader rename until it is applied", async t => {
+  const page = await openConsole(t, false, { sharing: true });
+  await page.evaluate(() => {
+    window.publications = [];
+    window.surfacePublisher = async ({ surface }) => window.publications.push(surface);
+  });
+  await page.locator("#open-offline-surfaces").click();
+  await page.getByRole("button", { name: "New surface" }).click();
+  const editor = page.getByRole("dialog");
+  const addFader = editor.getByRole("button", { name: "Add fader", exact: true });
+  const share = editor.getByRole("button", { name: "Share", exact: true });
+  const label = editor.getByLabel("Element label");
+  const targets = editor.locator(".surface-target-form");
+  const parameter = targets.getByLabel("Target parameter");
+  const addTarget = targets.getByRole("button", { name: "Add DSP target" });
+  const result = editor.locator(".surface-editor-shell > [role=status]");
+
+  await addFader.click();
+  await parameter.selectOption("limiter-threshold");
+  await label.fill("Limit");
+  await label.press("Tab");
+  assert.equal(await parameter.inputValue(), "limiter-threshold");
+  await share.click();
+  assert.match(await result.innerText(), /Add DSP target/);
+  assert.deepEqual(await page.evaluate(() => window.publications), []);
+  await addTarget.click();
+  await share.click();
+  const [first] = await page.evaluate(() => window.publications);
+  assert.deepEqual(first.profile.bindings.map(({ channel, parameter }) => [channel, parameter]),
+    [["Out1", "limiter-threshold"]]);
+
+  await addFader.click();
+  await parameter.selectOption("limiter-threshold");
+  await addTarget.click();
+  const combine = editor.getByRole("button", { name: "Add offsets" });
+  await combine.waitFor();
+  await label.fill("Second");
+  await label.press("Tab");
+  await share.click();
+  assert.match(await result.innerText(), /Add offsets/);
+  await editor.getByRole("button", { name: "Edit Limit", exact: true }).click();
+  await share.click();
+  assert.equal(await page.evaluate(() => window.publications.length), 2);
+});
+
 test("hosts without a surface publisher retain the local editor", async t => {
   for (const sharing of [false, true]) {
     const page = await openConsole(t, false, { sharing });
