@@ -92,7 +92,7 @@ test("standalone hosts select their device, show its physical channels and use t
   await selectChannel(page, "Out4");
   assert.equal(await page.locator("#output-tabs [data-channel-tab]").count(), 4);
   await page.locator("#nav-eq").click();
-  assert.equal(await page.locator('[data-channel-tab][aria-current="page"]').innerText(), "Out4");
+  assert.equal(await page.locator('[data-channel-tab][aria-current="page"] .channel-tab-name').innerText(), "Out4");
   await page.locator(".eq-point").first().waitFor();
   await page.getByText("Kanal-PEQ im Bypass",{exact:true}).waitFor();
   assert.match(await page.locator(".eq-bypass-state").innerText(), /Ein/);
@@ -127,7 +127,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   const adapter = `export function createHost() {
     const firmware='DSP204 V0104', inputs=['InA'], outputs=['Out1'];
     const channels=[...inputs,...outputs].map(id=>({id,name:null,gain_db:0,phase:null,delay_ms:null,muted:null,level_db:null,clip:null,limiter_active:null}));
-    let gain = 0, muted = false, phase = 'normal', name = 'MAIN_L';
+    let gain = sessionStorage.selected === 'B' ? -7 : 0, muted = false, phase = 'normal', name = 'MAIN_L';
     window.revision='10';
     const advanceRevision = () => { window.revision = String(Number(window.revision) + 1); };
     window.externalMute = () => { muted = true; advanceRevision(); };
@@ -220,6 +220,8 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.mouse.move(range.x + range.width * 0.6, sliderY, { steps: 5 });
   assert.notEqual(await slider.inputValue(), "280");
   assert.equal(await page.evaluate(() => window.sent.value), "on");
+  const sidebarGain = page.locator('[data-channel-tab="Out1"] .channel-tab-gain');
+  assert.equal(await sidebarGain.textContent(), "0.0 dB");
   await page.mouse.up();
   await out.getByText("Command accepted · Readback pending").waitFor();
   await previewGain(slider, "200");
@@ -236,6 +238,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   assert.equal(await slider.getAttribute("aria-valuetext"), "-24.5 dB");
   await slider.press("Enter");
   await out.getByText("Gain confirmed · -24.5 dB").waitFor();
+  assert.equal(await sidebarGain.textContent(), "-24.5 dB");
   assert.equal(await page.evaluate(() => window.sent.value), "-24.5");
   assert.equal(await slider.inputValue(), "71");
   await slider.press("ArrowRight");
@@ -243,6 +246,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.evaluate(() => { window.mismatchGain = true; });
   await slider.fill("81");
   await out.getByText("Gain differs · Requested -19.9 dB · DSP reports -21.0 dB").waitFor();
+  assert.equal(await sidebarGain.textContent(), "-21.0 dB");
   await page.evaluate(() => { window.guardedWrites = []; });
   await selectChannel(page, "Out1");
   const channelSettings = page.locator("#channel-controls .channel-basic-fields");
@@ -334,6 +338,7 @@ test("registered hosts preserve draft revisions, show native acknowledgements, a
   await page.locator("#active-device-trigger").click();
   await page.locator("#host-connection").getByLabel("Device",{exact:true}).selectOption("B");
   await page.getByRole("button",{name:"Select device"}).click();
+  await page.waitForFunction(() => document.querySelector('[data-channel-tab="Out1"] .channel-tab-gain')?.textContent === "-7.0 dB");
   await page.getByRole("button", {name: "B", exact: true}).click();
   await page.getByRole("button",{name:"Manage devices"}).click();
   await page.getByRole("heading",{name:"Registry"}).waitFor();

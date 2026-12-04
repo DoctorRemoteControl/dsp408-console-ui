@@ -32,6 +32,10 @@ async function openMobileConsole(context, viewport, editGain = false) {
           (window.unexpectedWrites ??= []).push({op, body});
           throw Error('A scroll gesture must not send a write');
         }
+        if (op === 'meters' && window.meterFrame) {
+          const { samples, fresh } = window.meterFrame;
+          return { firmware, channels: channels.map(row => ({ ...row, ...samples[row.id] })), meter_fresh: fresh, settings_version: '1' };
+        }
         if (op === 'status' || op === 'meters') return { firmware, channels, settings_version: '1' };
         if (op === 'capabilities') return { firmware, write_channels: {
           '--set-gain': outputs, '--set-mute': [], '--set-route': outputs, '--set-matrix-gain': outputs } };
@@ -121,6 +125,31 @@ test("the sidebar becomes one modal channel menu and keeps the selected workspac
   assert.equal(await drawer.isVisible(), false);
   assert.ok(await nav.evaluate((el, original) => el === original, originalNav));
   assert.equal(await nav.locator('[data-channel-tab="InB"]').getAttribute("aria-current"), "page");
+});
+
+test("channel navigation shows confirmed gain and shares fresh, silent and unavailable meter readings", async context => {
+  const page = await openMobileConsole(context, {width: 800, height: 760});
+  await page.locator("#nav-outputs").click();
+  const out = page.getByRole("button", {name: "Out1 · Loudspeaker Out1", exact: true});
+  await out.getByText("0.0 dB", {exact: true}).waitFor();
+  await page.evaluate(() => { window.meterFrame = {fresh: true, samples: {
+    Out1: {editor_level_db: -30, level_db: -12}, Out2: {level_db: -90}, Out3: {level_db: null}
+  }}; });
+  const row = id => page.locator('[data-channel-tab="' + id + '"]');
+  await page.waitForFunction(() => document.querySelector('[data-channel-tab="Out1"]').ariaDescription?.includes("-30.0 dB"));
+  assert.equal(await out.locator(".channel-tab-meter").evaluate(node => node.style.getPropertyValue("--level")), "30%");
+  assert.equal(await row("Out2").locator(".channel-tab-meter[data-current]").count(), 1);
+  assert.equal(await row("Out3").locator(".channel-tab-meter[data-current]").count(), 0);
+  assert.ok(await out.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await page.evaluate(() => { window.meterFrame.fresh = false; });
+  await page.waitForFunction(() => !document.querySelector('[data-channel-tab="Out1"] .channel-tab-meter[data-current]'));
+  assert.match(await out.getAttribute("aria-description"), /No current level/);
+  assert.equal(await out.locator(".channel-tab-gain").textContent(), "0.0 dB");
+  await page.setViewportSize({width: 360, height: 640});
+  await page.locator("#navigation-menu").click();
+  await page.locator("#nav-inputs").click();
+  await row("InA").getByText("0.0 dB", {exact: true}).waitFor();
+  assert.ok(await row("InA").evaluate(node => node.scrollWidth <= node.clientWidth));
 });
 
 test("mobile navigation and mixer cards scroll the page and soundcheck scrolls across channel meters", async context => {
