@@ -23,9 +23,9 @@ function storageFixture() {
   return { storage, eventTarget, profiles, other: () => createFaderProfileStore({ storage, eventTarget: new EventTarget() }) };
 }
 
-function fixture() {
+function fixture(profileOverride = profile) {
   const store = storageFixture();
-  const { revision } = store.profiles.save(profile);
+  const { revision } = store.profiles.save(profileOverride);
   const firmware = "DSP408 V0104";
   const status = { firmware, settings_version: "10", active_slot: "U01", channels: [
     { id: "Out1", gain_db: -12 }, { id: "Out2", gain_db: -20 },
@@ -125,6 +125,16 @@ test("prepares proposals without writes and saves only the pending review for th
   assert.throws(() => faders.apply(revised), { code: "stale" });
   await assert.rejects(() => faders.call("dsp_propose_fader_profile", { profile_json: "{" }), { code: "invalid_arguments" });
   await assert.rejects(() => faders.call("dsp_apply_fader_profile", revised), { code: "unavailable" });
+});
+
+test("assistant reports captured absolute gain and preserves relative targets on the same fader", async () => {
+  const { faders, read, set, writes } = fixture({ ...profile, nodes: [{ ...profile.nodes[0], min: -60 }],
+    bindings: [{ ...profile.bindings[0], source: "trim", mode: "absolute" },
+      { ...profile.bindings[1], source: "trim" }] });
+  await faders.enable();
+  assert.equal((await read()).controls[0].value, -12);
+  await set("trim", -13);
+  assert.deepEqual(writes, [["Out1", -13], ["Out2", -21]]);
 });
 
 test("requires local permission and applies successive virtual positions relative to a read-only baseline", async () => {
@@ -286,13 +296,15 @@ test("assistant changes only the requested control and reviews PEQ bands separat
   const doc = { version: 1, name: "EQ", nodes, bindings };
   const writes = [];
   const runtime = { describe: () => ({ deviceId: "stage", identity: "here", channels: [{ id: "InA", parameters: ["peq-gain"] }] }),
-    capture() {}, disarm() {}, apply: entries => { writes.push(...entries); return { entries, suspended: false }; } };
+    capture: targets => targets.map((target, i) => ({ ...target, current: i - 2 })),
+    disarm() {}, apply: entries => { writes.push(...entries); return { entries, suspended: false }; } };
   const faders = createAssistantFaders({ profiles, runtime });
   const proposal = await faders.call("dsp_propose_fader_profile", { profile_json: JSON.stringify(doc) });
   assert.deepEqual(proposal.targets.map(target => target.band), [1, 2]);
   faders.apply(proposal);
   await faders.enable();
-  const { grant_id, profile_revision } = await faders.call("dsp_read_fader_profile", {});
+  const { grant_id, profile_revision, controls } = await faders.call("dsp_read_fader_profile", {});
+  assert.deepEqual(controls.map(control => control.value), [-2, -1]);
   await faders.call("dsp_set_fader", { grant_id, profile_revision, control_id: "band2", value: 3 });
   assert.deepEqual(writes, [{ ...bindings[1], offset: 3 }]);
 });

@@ -10,6 +10,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExportTest(unittest.TestCase):
+    def test_release_report_checks_host_contents_and_reports_unavailable_projects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "dsp408-console-electron" / "console"
+            subprocess.run([sys.executable, str(ROOT / "tools/export_console.py"), target], check=True, capture_output=True)
+            command = [sys.executable, str(ROOT / "tools/release_status.py"), directory]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("DSP408-Raider", result.stdout)
+            self.assertIn("UI verified", result.stdout)
+            (target / "style.css").write_text("stale")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertIn("style.css", result.stdout)
+            self.assertNotIn("UI verified", result.stdout)
+
     def test_source_directory_cannot_be_used_as_a_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             alias = Path(directory) / "ui-source"

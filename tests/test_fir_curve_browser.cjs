@@ -92,6 +92,8 @@ test("C50 shows a read-only curve from the requested DSP channel and reports emp
   assert.ok(coordinates.length > 200);
   // The average of two adjacent samples passes low frequencies and falls toward 20 kHz.
   assert.ok(Number(coordinates.at(-1)[2]) > Number(coordinates[0][2]));
+  // This roughly 2 dB roll-off should use a substantial part of the small phone plot.
+  assert.ok(Number(coordinates.at(-1)[2]) - Number(coordinates[0][2]) > 50);
   assert.equal(await dialog.locator("form, input, select, textarea").count(), 0);
   assert.equal(await dialog.getByRole("button").count(), 1);
   const box = await dialog.boundingBox();

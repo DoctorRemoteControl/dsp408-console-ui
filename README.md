@@ -102,6 +102,14 @@ previews the phone layout. Host exports omit the prototypes directory.
 
 ## Bundle the UI
 
+Run `python3 tools/release_status.py` with all eight checkouts side by side.
+It reports the local commits and the last known upstream counts, then verifies
+all four bundled manifests and files against the committed UI. It runs offline.
+Missing checkouts, local edits, missing tracking information, outdated branches
+or mismatched bundles produce a nonzero exit status. An ahead count indicates
+local commits to publish. The report does not inspect installed devices.
+
+
 From this repository, run `python3 tools/export_console.py /path/to/your/application/web`. Use `--ref COMMIT` to pin a release and `--check` to verify an existing copy. The exporter includes the digest of every shared asset and the source commit in `console-ui.json`. Installed apps can serve those files locally.
 
 A host can supply a sibling ES module named `console-adapter.js` and mark the shared index body with `data-console-host="true"`. An Electron window can load the index with `?host=desktop`. The adapter supplies device and connection data to the same renderers. The C50 uses its existing HTTP service. The standalone router Wi-Fi tool belongs to DSP408-on-OpenWrt.

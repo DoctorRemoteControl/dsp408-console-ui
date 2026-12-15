@@ -34,7 +34,7 @@ const surface = {
   scenes: [{ id: "test", name: "Test", values: { master: -2, reduce: true } }],
 };
 
-async function openPanel(t, view = "player", lang = "en", extended = false) {
+async function openPanel(t, view = "player", lang = "en", extended = false, profile = surface) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
@@ -49,7 +49,7 @@ async function openPanel(t, view = "player", lang = "en", extended = false) {
 import { compileSurface } from "/surface-layout.js";
 import { mountSurfaceLibrary } from "/surface-library.js";
 import { mountSurfacePlayer } from "/surface-panel.js";
-const surface = ${JSON.stringify(surface)};
+const surface = ${JSON.stringify(profile)};
 const root = document.querySelector("#root");
 let panel, captured, identity = 'fixture-1', level = -19, available = true;
 const listeners = new Set();
@@ -70,7 +70,9 @@ const runtime = {
     window.captures++;
     if (window.failRead) throw new Error('DSP unavailable');
     captured = new Map(bindings.map(binding => [binding.channel + '/' + binding.parameter,
-      { ...binding, deviceId: 'desk', baseline: -12, current: -12 }]));
+      { ...binding, deviceId: 'desk', baseline: -12,
+        current: window.levels?.[binding.channel] ?? (binding.parameter === 'mute' ? 0 :
+          binding.parameter === 'peq-frequency' ? 1000 : -12) }]));
     return [...captured.values()];
   },
   preview(outputs) {
@@ -148,6 +150,43 @@ test("Opening a saved surface fills the window and keeps editor and DSP setup be
 async function waitForSurface(page) {
   await page.locator('[data-surface-phase="live"]').waitFor();
 }
+
+function absoluteSurface(channels) {
+  const config = structuredClone(surface);
+  config.profile.nodes[0] = { id: "master", type: "fader", min: -60, max: 12, step: 0.1, initial: 0 };
+  config.profile.bindings = channels.map(channel =>
+    ({ source: "master", deviceId: "@selected", channel, parameter: "gain", mode: "absolute" }));
+  config.widgets = config.widgets.slice(0, 1);
+  config.scenes = [];
+  return config;
+}
+
+test("the first decrement follows the absolute gain and re-reads after an external edit", async t => {
+  const page = await openPanel(t, "player", "en", false, absoluteSurface(["Out1"]));
+  await waitForSurface(page);
+  const field = page.getByRole("spinbutton");
+  assert.equal(await field.inputValue(), "-12");
+  await page.getByRole("button", { name: /Decrease/ }).click();
+  assert.deepEqual(await page.evaluate(() => writes[0].values), [-12.1]);
+  await page.evaluate(() => { window.levels = { Out1: -28 }; remount(); });
+  await waitForSurface(page);
+  assert.equal(await field.inputValue(), "-28");
+});
+
+test("different absolute gains require an explicit shared target before nudging", async t => {
+  const page = await openPanel(t, "player", "en", false, absoluteSurface(["Out1", "Out2"]));
+  await page.evaluate(() => { window.levels = { Out1: -12, Out2: -18 }; remount(); });
+  await waitForSurface(page);
+  const field = page.getByRole("spinbutton");
+  assert.equal(await field.inputValue(), "");
+  const down = page.getByRole("button", { name: /Decrease/ });
+  assert.ok(await down.isDisabled());
+  assert.deepEqual(await page.evaluate(() => writes), []);
+  await field.fill("-20");
+  await field.press("Enter");
+  await down.click();
+  assert.deepEqual(await page.evaluate(() => writes.map(w => w.values)), [[-20, -20], [-20.1, -20.1]]);
+});
 
 const cardNamed = (page, name) => page.getByRole("listitem").filter({
   has: page.getByRole("heading", { name, exact: true }),
@@ -325,6 +364,8 @@ test("A permitted widget writes its own relative outputs only after explicit liv
   ]);
   assert.equal(await page.locator('[data-state="confirmed"]').count(), 1);
   assert.equal(await page.locator('[data-state="not-sent"]').count(), 1);
+  assert.ok(await page.locator('[data-state="not-sent"]').isVisible());
+  assert.ok(await page.locator('[data-state="confirmed"]').isVisible());
   assert.equal(await scene.isDisabled(), true);
   await page.evaluate(() => remount());
   assert.equal((await page.evaluate(() => writes)).length, 2);
