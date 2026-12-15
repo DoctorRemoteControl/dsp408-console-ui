@@ -54,3 +54,13 @@ test("German settings preserve DSP identifiers, option values and user-supplied 
   assert.equal(JSON.parse(backup.json).name, "Output");
   assert.ok(backup.text.startsWith("-0.0\n"));
 });
+
+test("small host pages can select the same language without loading console messages", async () => {
+  const language = await import("../web/language.js");
+  const consoleText = await import("../web/i18n.js");
+  assert.equal(language.language, consoleText.language);
+  assert.equal(language.locale, consoleText.locale);
+  assert.equal(language.languageLink, consoleText.languageLink);
+  assert.equal(language.chooseLanguage("de"), "de");
+  assert.equal(language.chooseLanguage(null, ["en-GB"]), "en");
+});
